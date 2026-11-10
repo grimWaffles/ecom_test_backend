@@ -71,7 +71,7 @@ namespace API_Gateway.Controllers
         [HttpPost]
         [Route("create")]
         [RequiresPermission("inventory.create")]
-        public async Task<IActionResult> CreateInventory([FromBody] InventoryUpsertDto inventory)
+        public async Task<IActionResult> CreateInventory([FromForm] InventoryUpsertDto inventory)
         {
             var request = new CreateInventoryRequest
             {
@@ -87,7 +87,7 @@ namespace API_Gateway.Controllers
         [HttpPut]
         [Route("update")]
         [RequiresPermission("inventory.update")]
-        public async Task<IActionResult> UpdateInventory([FromBody] InventoryUpsertDto inventory)
+        public async Task<IActionResult> UpdateInventory([FromForm] InventoryUpsertDto inventory)
         {
             var request = new UpdateInventoryRequest
             {
