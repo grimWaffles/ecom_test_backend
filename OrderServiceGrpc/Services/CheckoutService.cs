@@ -86,7 +86,7 @@ namespace OrderServiceGrpc.Services
                     {
                         //mark as unavailable
                         item.StatusId = CartItemStatusIds.Unavailable;
-                        item.UnavailableQuantity = inventory!=null ? item.Quantity - availableQuantity : item.Quantity; 
+                        item.UnavailableQuantity = inventory != null ? item.Quantity - availableQuantity : item.Quantity;
                     }
 
                     item.UpdatedAt = currentDateTime;

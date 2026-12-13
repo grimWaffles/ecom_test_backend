@@ -38,19 +38,37 @@ namespace OrderServiceGrpc.Helpers.Converters
             };
 
         // Items are filtered by the CartItem query filter (soft delete) when loaded with Include
-        public static CartDto ToDto(this Cart entity) =>
-            new()
+        public static CartDto ToDto(Cart cart)
+        {
+            return new CartDto
             {
-                Id = entity.Id,
-                UserId = entity.UserId,
-                StatusId = entity.StatusId,
-                StatusName = entity.Status?.CartStatusName,
-                CreatedAt = entity.CreatedAt,
-                CreatedBy = entity.CreatedBy,
-                UpdatedAt = entity.UpdatedAt,
-                UpdatedBy = entity.UpdatedBy,
-                Items = (entity.Items != null) ? entity.Items.Select(i => i.ToDto()).ToList() : new()
+                Id = cart.Id,
+                UserId = cart.UserId,
+                StatusId = cart.StatusId,
+                StatusName = cart.Status?.CartStatusName,
+                CreatedAt = cart.CreatedAt,
+                CreatedBy = cart.CreatedBy,
+                UpdatedAt = cart.UpdatedAt,
+                UpdatedBy = cart.UpdatedBy,
+
+                Items = cart.Items?.Select(i => new CartItemDto
+                {
+                    Id = i.Id,
+                    CartId = i.CartId,
+                    ProductId = i.ProductId,
+                    Quantity = i.Quantity,
+                    UnitPrice = i.UnitPrice,
+                    ReservationExpiresAt = i.ReservationExpiresAt,
+                    StatusId = i.StatusId,
+                    StatusName = i.Status?.CartItemStatusName,
+                    CreatedAt = i.CreatedAt,
+                    CreatedBy = i.CreatedBy,
+                    UpdatedAt = i.UpdatedAt,
+                    UpdatedBy = i.UpdatedBy,
+                    UnavailableQuantity = i.UnavailableQuantity
+                }).ToList() ?? new List<CartItemDto>()
             };
+        }
 
         //SaveCartDto and SaveCartItemDto
         public static CartItem SaveCartItemDtoToEntity(this SaveCartItemDto x) =>

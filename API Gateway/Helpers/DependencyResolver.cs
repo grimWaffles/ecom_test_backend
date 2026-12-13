@@ -114,6 +114,7 @@ namespace API_Gateway.Helpers
             services.AddScoped<ICustomerTransactionGrpcClient, CustomerTransactionGrpcClient>();
             services.AddScoped<IInventoryGrpcClient, InventoryGrpcClient>();
             services.AddScoped<IPermissionService, PermissionService>();
+            services.AddScoped<ICartGrpcClient, CartGrpcClient>();
         }
 
         public static void RegisterMiddleware(this IServiceCollection services)
@@ -169,6 +170,11 @@ namespace API_Gateway.Helpers
             {
                 options.Address = new Uri(serviceUrls.GetUserServiceUrl());
             });
+
+            services.AddGrpcClient<CartService.CartServiceClient>(options =>
+            {
+                options.Address = new Uri(serviceUrls.GetOrderServiceUrl());
+            }).AddInterceptor<JwtForwardingInterceptor>(InterceptorScope.Client);
         }
     }
 }

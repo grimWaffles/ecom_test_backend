@@ -38,6 +38,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<Protobuf Include="Protos\cart.proto">
+		  <GrpcServices>Client</GrpcServices>
+		</Protobuf>
 		<Protobuf Include="Protos\inventory.proto">
 		  <GrpcServices>Client</GrpcServices>
 		</Protobuf>
