@@ -70,6 +70,36 @@ namespace OrderServiceGrpc.Helpers.Converters
             };
         }
 
+        public static Cart ToEntity(CartDto dto)
+        {
+            return new Cart
+            {
+                Id = dto.Id,
+                UserId = dto.UserId,
+                StatusId = dto.StatusId,
+                CreatedAt = dto.CreatedAt,
+                CreatedBy = dto.CreatedBy,
+                UpdatedAt = dto.UpdatedAt,
+                UpdatedBy = dto.UpdatedBy,
+
+                Items = dto.Items?.Select(i => new CartItem
+                {
+                    Id = i.Id,
+                    CartId = i.CartId,
+                    ProductId = i.ProductId,
+                    Quantity = i.Quantity,
+                    UnitPrice = i.UnitPrice,
+                    ReservationExpiresAt = i.ReservationExpiresAt,
+                    StatusId = i.StatusId,
+                    CreatedAt = i.CreatedAt,
+                    CreatedBy = i.CreatedBy,
+                    UpdatedAt = i.UpdatedAt,
+                    UpdatedBy = i.UpdatedBy,
+                    UnavailableQuantity = i.UnavailableQuantity
+                }).ToList() ?? new List<CartItem>()
+            };
+        }
+
         //SaveCartDto and SaveCartItemDto
         public static CartItem SaveCartItemDtoToEntity(this SaveCartItemDto x) =>
             new()

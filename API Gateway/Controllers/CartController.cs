@@ -120,28 +120,5 @@ namespace API_Gateway.Controllers
                 ? Ok(response)
                 : BadRequest(response.Message);
         }
-
-        // -------------------- Checkout Cart --------------------
-
-        [HttpPost("checkout/{cartId:int}")]
-        [RequiresPermission("cart.checkout")]
-        public async Task<IActionResult> CheckoutCart(int cartId)
-        {
-            if (cartId < 1)
-                return BadRequest("Invalid CartId.");
-
-            int userId = GetUserId();
-
-            var response = await _grpcClient.CheckoutCartAsync(
-                userId, cartId);
-
-            if (response == null)
-                return StatusCode(500, "Failed to checkout cart.");
-
-            return response.Success
-                ? Ok(response)
-                : BadRequest(response.Message);
-        }
     }
-
 }

@@ -10,10 +10,11 @@ namespace OrderServiceGrpc.Services
 {
     public interface ICartService
     {
-        public Task<PagedCartResult> GetAllCarts(int pageNumber, int pageSize, bool trackChanges = true, int statusId = CartStatusIds.Active);
-        public Task<CartDto> GetCartByCartId(int cartId, bool trackChanges = true, int statusId = CartStatusIds.Active);
-        public Task<CartDto> GetCartByUserId(int userId, bool trackChanges = true, int statusId = CartStatusIds.Active);
-        public Task<(bool, string, Cart?)> ModifyCart(SaveCartDto cart, int userId);
+        Task<PagedCartResult> GetAllCarts(int pageNumber, int pageSize, bool trackChanges = true, int statusId = CartStatusIds.Active);
+        Task<CartDto> GetCartByCartId(int cartId, bool trackChanges = true, int statusId = CartStatusIds.Active);
+        Task<CartDto> GetCartByUserId(int userId, bool trackChanges = true, int statusId = CartStatusIds.Active);
+        Task<(bool, string, Cart?)> ModifyCart(SaveCartDto cart, int userId);
+        Task<Cart> GetCartByCartIdAndUserId(int cartId, int userId, bool trackChanges = true, int statusId = CartStatusIds.Active);
     }
 
     public class CartService : ICartService
@@ -126,6 +127,39 @@ namespace OrderServiceGrpc.Services
                 {
                     _logger.LogWarning("Cart not found with UserId: {userId}", userId);
                     return new CartDto();
+                }
+
+                return cartDtos[0];
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Failed to fetch cart with UserId: {userId}", userId);
+                throw;
+            }
+        }
+
+        public async Task<Cart> GetCartByCartIdAndUserId(int cartId,int userId, bool trackChanges = true, int statusId = CartStatusIds.Active)
+        {
+            if (userId < 1 || statusId < 1)
+            {
+                _logger.LogWarning("Invalid parameters for GetCartByUserId. UserId: {userId}, StatusId: {statusId}", userId, statusId);
+                return new Cart();
+            }
+
+            try
+            {
+                IQueryable<Cart> cartQuery = _context.Carts
+                    .Include(c => c.Status)
+                    .Include(c => c.Items.Where(i => i.StatusId == CartItemStatusIds.Processing || i.StatusId == CartItemStatusIds.Reserved))
+                        .ThenInclude(i => i.Status)
+                    .Where(c => c.Id == cartId && c.UserId == userId && c.StatusId == statusId);
+
+                List<Cart> cartDtos = await cartQuery.ToListAsync();
+
+                if (cartDtos.Count == 0)
+                {
+                    _logger.LogWarning("Cart not found with UserId: {userId}", userId);
+                    return new Cart();
                 }
 
                 return cartDtos[0];
@@ -308,6 +342,5 @@ namespace OrderServiceGrpc.Services
                 return (false, "Failed to delete cart", null);
             }
         }
-
     }
 }

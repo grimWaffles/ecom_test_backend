@@ -13,6 +13,7 @@ namespace OrderServiceGrpc.Repository
         Task<Inventory?> UpdateAsync(Inventory entity, int userId);
         Task<bool> DeleteAsync(int id, int userId);
         Task<List<Inventory>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false);
+        Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds);
     }
 
     public class InventoryRepository : IInventoryRepository
@@ -207,6 +208,21 @@ namespace OrderServiceGrpc.Repository
 
                 _logger.LogInformation("Retrieved {Count} Inventory records for ProductCategoryId: {ProductCategoryId}", records.Count, productCategoryId);
                 return records;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error fetching Inventory for ProductCategoryId: {ProductCategoryId}", productCategoryId);
+                throw;
+            }
+        }
+
+        public async Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds)
+        {
+            _logger.LogInformation(
+                "Fetching Inventory using {x} productIds", productIds.Count());
+            try
+            {
+                return await _context.Inventory.Where(iv => productIds.Contains(iv.ProductId) && !iv.IsDeleted).ToListAsync();
             }
             catch (Exception ex)
             {

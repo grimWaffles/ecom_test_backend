@@ -9,7 +9,6 @@ service CartService {
     rpc GetCartByCartId (GetCartByCartIdRequest) returns (CartResponse);
     rpc GetCartByUserId (GetCartByUserIdRequest) returns (CartResponse);
     rpc ModifyCart (ModifyCartRequest) returns (ModifyCartResponse);
-    rpc CheckoutCart (CheckoutCartRequest) returns (CheckoutCartResponse);
 
     // Development/testing only
     rpc TestCartFunctions (google.protobuf.Empty) returns (TestCartResult);
@@ -134,19 +133,6 @@ message ModifyCartResponse {
     bool success = 1;
     string message = 2;
     optional Cart cart = 3;
-}
-
-// -------------------- Checkout Cart --------------------
-
-message CheckoutCartRequest {
-    int32 cart_id = 1;
-    int32 user_id = 2;
-}
-
-message CheckoutCartResponse {
-    bool success = 1;
-    string message = 2;
-    optional int32 cart_id = 3;
 }
 
 // -------------------- Test --------------------

@@ -1,6 +1,7 @@
 ﻿using OrderServiceGrpc.Models.Dtos;
 using OrderServiceGrpc.Models.Entities;
 using OrderServiceGrpc.Repository;
+using System.Diagnostics;
 
 namespace OrderServiceGrpc.Services
 {
@@ -12,6 +13,7 @@ namespace OrderServiceGrpc.Services
         Task<InventoryDto?> UpdateAsync(InventoryUpsertDto dto, int userId);
         Task<bool> DeleteAsync(int id, int userId);
         Task<List<InventoryDto>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false);
+        Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds);
     }
 
     public class InventoryService : IInventoryService
@@ -100,6 +102,15 @@ namespace OrderServiceGrpc.Services
             List<Inventory> entities = await _repository.GetByProductCategoryAsync(productCategoryId, pageNumber, pageSize, track);
 
             return entities.Select(MapToDto).ToList();
+        }
+
+        public async Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds)
+        {
+            _logger.LogInformation("Getting Inventory with ProductId: {ProductId}", productIds);
+
+            List<Inventory> entities = await _repository.GetInventoryByProductIds(productIds);
+
+            return entities;
         }
 
         private static InventoryDto MapToDto(Inventory entity)

@@ -175,6 +175,11 @@ namespace API_Gateway.Helpers
             {
                 options.Address = new Uri(serviceUrls.GetOrderServiceUrl());
             }).AddInterceptor<JwtForwardingInterceptor>(InterceptorScope.Client);
+
+            services.AddGrpcClient<CheckoutService.CheckoutServiceClient>(options =>
+            {
+                options.Address = new Uri(serviceUrls.GetOrderServiceUrl());
+            }).AddInterceptor<JwtForwardingInterceptor>(InterceptorScope.Client);
         }
     }
 }

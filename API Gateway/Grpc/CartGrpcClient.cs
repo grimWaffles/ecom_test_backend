@@ -26,10 +26,6 @@ namespace API_Gateway.Grpc
             int userId,
             SaveCartDto dto);
 
-        Task<CheckoutCartResponse> CheckoutCartAsync(
-            int userId,
-            int cartId);
-
         Task<TestCartResult> TestCartServiceHealth();
     }
 
@@ -180,35 +176,6 @@ namespace API_Gateway.Grpc
                 _logger.LogError(e,
                     "Error while modifying cart. UserId: {UserId}",
                     userId);
-                return null;
-            }
-        }
-
-        public async Task<CheckoutCartResponse> CheckoutCartAsync(
-            int userId,
-            int cartId)
-        {
-            try
-            {
-                var request = new CheckoutCartRequest
-                {
-                    CartId = cartId
-                };
-
-                return await _client.CheckoutCartAsync(request);
-            }
-            catch (RpcException e)
-            {
-                _logger.LogError(e,
-                    "RPC error while checking out cart. CartId: {CartId}, UserId: {UserId}",
-                    cartId, userId);
-                return null;
-            }
-            catch (Exception e)
-            {
-                _logger.LogError(e,
-                    "Error while checking out cart. CartId: {CartId}, UserId: {UserId}",
-                    cartId, userId);
                 return null;
             }
         }

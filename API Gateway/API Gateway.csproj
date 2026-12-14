@@ -1,15 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Web">
-
 	<PropertyGroup>
 		<TargetFramework>net8.0</TargetFramework>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<RootNamespace>API_Gateway</RootNamespace>
 	</PropertyGroup>
-
-	<ItemGroup>
-	  <None Remove="Protos\inventory.proto" />
-	</ItemGroup>
 
 	<ItemGroup>
 		<PackageReference Include="Google.Protobuf" Version="3.33.4" />
@@ -41,6 +36,9 @@
 		<Protobuf Include="Protos\cart.proto">
 		  <GrpcServices>Client</GrpcServices>
 		</Protobuf>
+		<Protobuf Include="Protos\checkout.proto">
+		  <GrpcServices>Client</GrpcServices>
+		</Protobuf>
 		<Protobuf Include="Protos\inventory.proto">
 		  <GrpcServices>Client</GrpcServices>
 		</Protobuf>
@@ -58,5 +56,4 @@
 		<Protobuf Include="Protos\user.proto" GrpcServices="Client" />
 		<Protobuf Include="Protos\customerTransaction.proto" GrpcServices="Client" />
 	</ItemGroup>
-
 </Project>

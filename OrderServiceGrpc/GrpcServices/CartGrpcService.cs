@@ -221,54 +221,6 @@ namespace OrderServiceGrpc.GrpcServices
             }
         }
 
-        // -------------------- Checkout Cart --------------------
-
-        public override async Task<CheckoutCartResponse> CheckoutCart(
-            CheckoutCartRequest request,
-            ServerCallContext context)
-        {
-            int userId = GetAuthenticatedUserId(context);
-
-            if (request.CartId < 1)
-                throw new RpcException(new Status(
-                    StatusCode.InvalidArgument,
-                    "Invalid CartId."));
-
-            try
-            {
-                var result = await _checkoutService.CheckoutCartAsync(request.CartId, userId);
-
-                var response = new CheckoutCartResponse
-                {
-                    Success = result.Item1,
-                    Message = result.Item1
-                        ? "Cart checked out successfully."
-                        : "Cart checkout failed."
-                };
-
-                if (result.Item2 != null)
-                {
-                    response.CartId = result.Item2.Id;
-                }
-
-                return response;
-            }
-            catch (RpcException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex,
-                    "Failed to checkout cart. CartId: {CartId}, UserId: {UserId}",
-                    request.CartId, userId);
-
-                throw new RpcException(new Status(
-                    StatusCode.Internal,
-                    "Failed to checkout cart."));
-            }
-        }
-
         // -------------------- Mapping Methods --------------------
 
         private static Protos.Cart MapCart(CartDto dto)
