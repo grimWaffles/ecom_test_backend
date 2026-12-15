@@ -26,7 +26,7 @@ namespace API_Gateway.Controllers
         // -------------------- Checkout Cart --------------------
 
         [HttpPost("{cartId:int}")]
-        [RequiresPermission("cart.checkout")]
+        [RequiresPermission("cart.update")]
         public async Task<IActionResult> CheckoutCart(int cartId)
         {
             if (cartId < 1)
@@ -47,16 +47,7 @@ namespace API_Gateway.Controllers
 
         private int GetUserId()
         {
-            var claim = User.FindFirst(ClaimTypes.NameIdentifier);
-
-            if (claim == null ||
-                !int.TryParse(claim.Value, out int userId))
-            {
-                throw new UnauthorizedAccessException(
-                    "User ID not found in token.");
-            }
-
-            return userId;
+            return Convert.ToInt32(HttpContext.User.FindFirst("userId")?.Value); ;
         }
     }
 }

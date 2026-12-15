@@ -1,4 +1,7 @@
 ﻿using Grpc.Core;
+using Microsoft.AspNetCore.Authorization;
+using OrderServiceGrpc.Authorization;
+using OrderServiceGrpc.Helpers;
 using OrderServiceGrpc.Models.Dtos;
 using OrderServiceGrpc.Protos;
 using OrderServiceGrpc.Services;
@@ -6,13 +9,22 @@ using System.Security.Claims;
 
 namespace OrderServiceGrpc.GrpcServices
 {
+    [Authorize]
     public class CheckoutGrpcService : Protos.CheckoutService.CheckoutServiceBase
     {
         private readonly ICheckoutService _checkoutService;
         private readonly ILogger<CheckoutGrpcService> _logger;
+        private readonly ITokenHelper _tokenHelper;
+
+        public CheckoutGrpcService(ICheckoutService checkoutService, ILogger<CheckoutGrpcService> logger, ITokenHelper tokenHelper)
+        {
+            _checkoutService = checkoutService;
+            _logger = logger;
+            _tokenHelper = tokenHelper;
+        }
 
         // -------------------- Checkout Cart --------------------
-
+        [RequiresPermission("cart.update")]
         public override async Task<CheckoutCartResponse> CheckoutCart(CheckoutCartRequest request, ServerCallContext context)
         {
             int userId = GetAuthenticatedUserId(context);
@@ -57,12 +69,11 @@ namespace OrderServiceGrpc.GrpcServices
             }
         }
 
-        private static int GetAuthenticatedUserId(ServerCallContext context)
+        private int GetAuthenticatedUserId(ServerCallContext context)
         {
-            var userId = context.GetHttpContext()
-                .User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            int id = Convert.ToInt32(_tokenHelper.GetClaimValueFromToken("UserId"));
 
-            if (!int.TryParse(userId, out int id) || id < 1)
+            if (id == 0)
                 throw new RpcException(new Status(
                     StatusCode.Unauthenticated,
                     "Valid user authentication is required."));

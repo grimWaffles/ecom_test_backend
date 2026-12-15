@@ -8,7 +8,7 @@ namespace API_Gateway.Grpc
         Task<CheckoutCartResponse> CheckoutCartAsync(int userId, int cartId);
     }
 
-    public class CheckoutGrpcClient
+    public class CheckoutGrpcClient : ICheckoutGrpcClient
     {
         private readonly CheckoutService.CheckoutServiceClient _client;
         private readonly ILogger<CheckoutGrpcClient> _logger;

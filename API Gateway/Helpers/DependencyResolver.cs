@@ -115,6 +115,7 @@ namespace API_Gateway.Helpers
             services.AddScoped<IInventoryGrpcClient, InventoryGrpcClient>();
             services.AddScoped<IPermissionService, PermissionService>();
             services.AddScoped<ICartGrpcClient, CartGrpcClient>();
+            services.AddScoped<ICheckoutGrpcClient, CheckoutGrpcClient>();
         }
 
         public static void RegisterMiddleware(this IServiceCollection services)

@@ -226,7 +226,7 @@ namespace OrderServiceGrpc.Repository
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error fetching Inventory for ProductCategoryId: {ProductCategoryId}", productCategoryId);
+                _logger.LogError(ex, "Error fetching Inventory for productIds");
                 throw;
             }
         }

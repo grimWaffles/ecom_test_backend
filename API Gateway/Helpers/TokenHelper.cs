@@ -13,7 +13,7 @@ namespace API_Gateway.Helpers
     public interface ITokenHelper
     {
         string? GetClaimValueFromToken(string claimType);
-        void GenerateAndStoreServiceToken(int roleId, string permission);
+        void GenerateAndStoreServiceToken(int userId, int roleId, string permission);
         string? GetUserToken();
         Metadata? GetGrpcHeaders();
     }
@@ -46,7 +46,7 @@ namespace API_Gateway.Helpers
             }
         }
 
-        public void GenerateAndStoreServiceToken(int roleId, string permission)
+        public void GenerateAndStoreServiceToken(int userId, int roleId, string permission)
         {
             if (_httpContextAccessor.HttpContext == null) return;
 
@@ -55,6 +55,7 @@ namespace API_Gateway.Helpers
 
             Claim[] claims = new[]
             {
+                new Claim("UserId", userId.ToString()),
                 new Claim("RoleId", roleId.ToString()),
                 new Claim("Permission", permission),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())

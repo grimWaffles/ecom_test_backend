@@ -7,9 +7,12 @@ using OrderServiceGrpc.Protos;
 using OrderServiceGrpc.Services;
 using Google.Protobuf;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using OrderServiceGrpc.Authorization;
 
 namespace OrderServiceGrpc.GrpcServices
 {
+    [Authorize]
     public class CartGrpcService : Protos.CartService.CartServiceBase
     {
         private readonly ICartService _cartService;
@@ -32,7 +35,7 @@ namespace OrderServiceGrpc.GrpcServices
         }
 
         // -------------------- Get All Carts --------------------
-
+        [RequiresPermission("cart.view")]
         public override async Task<GetAllCartsResponse> GetAllCarts(GetAllCartsRequest request, ServerCallContext context)
         {
             if (request.PageNumber < 1 || request.PageSize < 1)
@@ -80,7 +83,7 @@ namespace OrderServiceGrpc.GrpcServices
         }
 
         // -------------------- Get Cart By Cart ID --------------------
-
+        [RequiresPermission("cart.view")]
         public override async Task<CartResponse> GetCartByCartId(GetCartByCartIdRequest request, ServerCallContext context)
         {
             if (request.CartId < 1)
@@ -122,7 +125,7 @@ namespace OrderServiceGrpc.GrpcServices
         }
 
         // -------------------- Get Cart By User ID --------------------
-
+        [RequiresPermission("cart.view")]
         public override async Task<CartResponse> GetCartByUserId(
             GetCartByUserIdRequest request,
             ServerCallContext context)
@@ -168,7 +171,7 @@ namespace OrderServiceGrpc.GrpcServices
         }
 
         // -------------------- Modify Cart --------------------
-
+        [RequiresPermission("cart.update")]
         public override async Task<ModifyCartResponse> ModifyCart(
             ModifyCartRequest request,
             ServerCallContext context)
