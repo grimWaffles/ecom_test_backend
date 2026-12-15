@@ -53,8 +53,9 @@ namespace OrderServiceGrpc.GrpcServices
 
                 return response;
             }
-            catch (RpcException)
+            catch (RpcException re)
             {
+                _logger.LogError(re, "RPC Exception when calling checkout");
                 throw;
             }
             catch (Exception ex)

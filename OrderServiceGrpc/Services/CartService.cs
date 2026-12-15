@@ -15,6 +15,8 @@ namespace OrderServiceGrpc.Services
         Task<CartDto> GetCartByUserId(int userId, bool trackChanges = true, int statusId = CartStatusIds.Active);
         Task<(bool, string, Cart?)> ModifyCart(SaveCartDto cart, int userId);
         Task<Cart> GetCartByCartIdAndUserId(int cartId, int userId, bool trackChanges = true, int statusId = CartStatusIds.Active);
+        ICollection<CartItem> MarkCartItemAvailability(ICollection<CartItem> items, Dictionary<int, int> invDic, int userId);
+        Task<bool> UpdateCartStatusBeforeCheckout(int cartId, int userId);
     }
 
     public class CartService : ICartService
@@ -138,7 +140,7 @@ namespace OrderServiceGrpc.Services
             }
         }
 
-        public async Task<Cart> GetCartByCartIdAndUserId(int cartId,int userId, bool trackChanges = true, int statusId = CartStatusIds.Active)
+        public async Task<Cart> GetCartByCartIdAndUserId(int cartId, int userId, bool trackChanges = true, int statusId = CartStatusIds.Active)
         {
             if (userId < 1 || statusId < 1)
             {
@@ -167,6 +169,47 @@ namespace OrderServiceGrpc.Services
             catch (Exception e)
             {
                 _logger.LogError(e, "Failed to fetch cart with UserId: {userId}", userId);
+                throw;
+            }
+        }
+
+        public ICollection<CartItem> MarkCartItemAvailability(ICollection<CartItem> items, Dictionary<int, int> invDic, int userId)
+        {
+            foreach (CartItem ci in items)
+            {
+                invDic.TryGetValue(ci.ProductId, out int availableInventory);
+
+                ci.StatusId = (availableInventory == 0 || ci.Quantity > availableInventory) ? CartItemStatusIds.Unavailable : CartItemStatusIds.Reserved;
+                ci.UnavailableQuantity = ci.StatusId == CartItemStatusIds.Unavailable ? ci.Quantity - availableInventory : 0;
+                ci.UpdatedAt = DateTime.UtcNow;
+                ci.UpdatedBy = userId;
+            }
+
+            return items;
+        }
+
+        public async Task<bool> UpdateCartStatusBeforeCheckout(int cartId, int userId)
+        {
+            try
+            {
+                int rows = await _context.Carts
+                    .Where(c => c.Id == cartId
+                        && c.UserId == userId
+                        && c.StatusId == CartStatusIds.Active)
+                    .ExecuteUpdateAsync(d => d
+                        .SetProperty(c => c.StatusId, CartStatusIds.CheckedOut)
+                        .SetProperty(c => c.UpdatedAt, DateTime.UtcNow)
+                        .SetProperty(c => c.UpdatedBy, userId)
+                    );
+
+                return rows > 0;
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e,
+                    "Failed to update cart status for cartId: {CartId}, userId: {UserId}",
+                    cartId, userId);
+
                 throw;
             }
         }

@@ -14,6 +14,7 @@ namespace OrderServiceGrpc.Repository
         Task<bool> DeleteAsync(int id, int userId);
         Task<List<Inventory>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false);
         Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds);
+        Task<bool> ReserveInventoryRowAsync(int productId, int qty, int userId, DateTime now);
     }
 
     public class InventoryRepository : IInventoryRepository
@@ -38,7 +39,7 @@ namespace OrderServiceGrpc.Repository
             try
             {
                 IQueryable<Inventory> query = _context.Inventory
-                    
+
                     .Where(x => !x.IsDeleted)
                     .OrderBy(x => x.Id)
                     .Skip((pageNumber - 1) * pageSize)
@@ -62,7 +63,7 @@ namespace OrderServiceGrpc.Repository
             try
             {
                 IQueryable<Inventory> query = _context.Inventory
-                    
+
                     .Where(x => !x.IsDeleted && x.ProductId == productId);
 
                 List<Inventory> records = await query.ToListAsync();
@@ -197,7 +198,7 @@ namespace OrderServiceGrpc.Repository
             try
             {
                 IQueryable<Inventory> query = _context.Inventory
-                    
+
                     .Where(x => !x.IsDeleted && x.ProductCategoryId == productCategoryId);
 
                 query = query
@@ -222,11 +223,36 @@ namespace OrderServiceGrpc.Repository
                 "Fetching Inventory using {x} productIds", productIds.Count());
             try
             {
-                return await _context.Inventory.Where(iv => productIds.Contains(iv.ProductId) && !iv.IsDeleted).ToListAsync();
+                return await _context.Inventory
+                    .Where(iv => productIds
+                    .Contains(iv.ProductId) && !iv.IsDeleted)
+                    .ToListAsync();
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error fetching Inventory for productIds");
+                throw;
+            }
+        }
+        public async Task<bool> ReserveInventoryRowAsync(int productId, int qty, int userId, DateTime now)
+        {
+            try
+            {
+                int rows = await _context.Inventory
+                    .Where(i => i.ProductId == productId
+                             && i.Quantity - i.ReservedQuantity >= qty)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(i => i.ReservedQuantity, i => i.ReservedQuantity + qty)
+                        .SetProperty(i => i.ModifiedBy, userId)
+                        .SetProperty(i => i.ModifiedDate, now));
+                if (rows != 1)
+                    return false;
+
+                return true;
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Failed to Reserve inventory");
                 throw;
             }
         }

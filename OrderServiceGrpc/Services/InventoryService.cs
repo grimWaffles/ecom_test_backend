@@ -1,4 +1,6 @@
-﻿using OrderServiceGrpc.Models.Dtos;
+﻿using Microsoft.EntityFrameworkCore;
+using OrderServiceGrpc.Database;
+using OrderServiceGrpc.Models.Dtos;
 using OrderServiceGrpc.Models.Entities;
 using OrderServiceGrpc.Repository;
 using System.Diagnostics;
@@ -13,7 +15,8 @@ namespace OrderServiceGrpc.Services
         Task<InventoryDto?> UpdateAsync(InventoryUpsertDto dto, int userId);
         Task<bool> DeleteAsync(int id, int userId);
         Task<List<InventoryDto>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false);
-        Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds);
+        Task<List<Inventory>> GetInventoryDictionaryByProductIds(List<int> productIds);
+        Task<bool> ReserveInventoryAsync(Dictionary<int, int> cartItemDic, int userId);
     }
 
     public class InventoryService : IInventoryService
@@ -104,13 +107,31 @@ namespace OrderServiceGrpc.Services
             return entities.Select(MapToDto).ToList();
         }
 
-        public async Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds)
+        public async Task<List<Inventory>> GetInventoryDictionaryByProductIds(List<int> productIds)
         {
             _logger.LogInformation("Getting Inventory with ProductId: {ProductId}", productIds);
 
             List<Inventory> entities = await _repository.GetInventoryByProductIds(productIds);
 
             return entities;
+        }
+
+        public async Task<bool> ReserveInventoryAsync(Dictionary<int, int> cartItemDic, int userId)
+        {
+            var now = DateTime.UtcNow;
+            bool result = false;
+            // consistent order avoids deadlocks between concurrent checkouts
+            foreach (var (productId, qty) in cartItemDic.OrderBy(kv => kv.Key))
+            {
+                result = await _repository.ReserveInventoryRowAsync(productId,qty,userId, now);
+                
+                if (!result)
+                {
+                    break;
+                }
+            }
+
+            return result;
         }
 
         private static InventoryDto MapToDto(Inventory entity)
