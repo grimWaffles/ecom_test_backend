@@ -1,165 +1,320 @@
 ﻿using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
-using Microsoft.AspNetCore.Authorization;
-using OrderServiceGrpc.Authorization;
-using OrderServiceGrpc.Helpers;
-using OrderServiceGrpc.Models;
+using OrderServiceGrpc.Helpers.Converters;
 using OrderServiceGrpc.Models.Dtos;
+using OrderServiceGrpc.Models.Entities;
 using OrderServiceGrpc.Protos;
 using OrderServiceGrpc.Services;
-using System.Globalization;
+using Google.Protobuf;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using OrderServiceGrpc.Authorization;
 
 namespace OrderServiceGrpc.GrpcServices
 {
     [Authorize]
-    public class CartGrpcService : OrderServiceGrpc.Protos.CartService.CartServiceBase
+    public class CartGrpcService : Protos.CartService.CartServiceBase
     {
         private readonly ICartService _cartService;
+        private readonly ICheckoutService _checkoutService;
         private readonly ILogger<CartGrpcService> _logger;
 
         public CartGrpcService(
             ICartService cartService,
+            ICheckoutService checkoutService,
             ILogger<CartGrpcService> logger)
         {
-            _cartService = cartService;
-            _logger = logger;
+            _cartService = cartService
+                ?? throw new ArgumentNullException(nameof(cartService));
+
+            _checkoutService = checkoutService
+                ?? throw new ArgumentNullException(nameof(checkoutService));
+
+            _logger = logger
+                ?? throw new ArgumentNullException(nameof(logger));
         }
 
-        [RequiresPermission("cart.create")]
-        public override async Task<CartResponse> AddToCart(
-            AddToCartRequest request, ServerCallContext context)
-        {
-            if (request.Cart is null)
-                throw new RpcException(new Status(StatusCode.InvalidArgument, "Cart payload is required."));
-
-            int userId = request.Cart.UserId;
-
-            ValidateUpsertMessage(request.Cart);
-
-            CartUpsertDto dto = MapToUpsertDto(request.Cart, userId);
-
-            ServiceResult<CartDto> result = await _cartService.AddToCartAsync(dto, userId);
-
-            return new CartResponse
-            {
-                Success = result.Success,
-                Message = result.Message ?? string.Empty,
-                Cart = result.Success && result.Data is not null ? MapToMessage(result.Data) : null
-            };
-        }
-
-        [RequiresPermission("cart.update")]
-        public override async Task<CartResponse> UpdateCartItem(
-            UpdateCartItemRequest request, ServerCallContext context)
-        {
-            if (request.Cart is null)
-                throw new RpcException(new Status(StatusCode.InvalidArgument, "Cart payload is required."));
-
-            if (request.Cart.Id <= 0)
-                throw new RpcException(new Status(StatusCode.InvalidArgument, "Id must be greater than 0 for update."));
-
-            int userId = request.Cart.UserId;
-
-            ValidateUpsertMessage(request.Cart);
-
-            CartUpsertDto dto = MapToUpsertDto(request.Cart, userId);
-
-            ServiceResult<CartDto> result = await _cartService.UpdateCartItemAsync(dto, userId);
-
-            return new CartResponse
-            {
-                Success = result.Success,
-                Message = result.Message ?? string.Empty,
-                Cart = result.Success && result.Data is not null ? MapToMessage(result.Data) : null
-            };
-        }
-
-        [RequiresPermission("cart.delete")]
-        public override async Task<RemoveFromCartResponse> RemoveFromCart(
-            RemoveFromCartRequest request, ServerCallContext context)
-        {
-            if (request.CartId <= 0)
-                throw new RpcException(new Status(StatusCode.InvalidArgument, "CartId must be greater than 0."));
-
-            int userId = request.UserId;
-
-            ServiceResult<bool> result = await _cartService.RemoveFromCartAsync(request.CartId, userId);
-
-            return new RemoveFromCartResponse
-            {
-                Success = result.Success,
-                Message = result.Message ?? string.Empty
-            };
-        }
-
+        // -------------------- Get All Carts --------------------
         [RequiresPermission("cart.view")]
-        public override async Task<CartListResponse> ViewCart(
-            ViewCartRequest request, ServerCallContext context)
+        public override async Task<GetAllCartsResponse> GetAllCarts(GetAllCartsRequest request, ServerCallContext context)
         {
-            int userId = request.UserId;
+            if (request.PageNumber < 1 || request.PageSize < 1)
+                throw new RpcException(new Status(
+                    StatusCode.InvalidArgument,
+                    "Invalid pagination parameters."));
 
-            ServiceResult<List<CartDto>> result = await _cartService.ViewCartAsync(userId);
-
-            CartListResponse response = new CartListResponse
+            try
             {
-                Success = result.Success,
-                Message = result.Message ?? string.Empty
-            };
+                PagedCartResult result = await _cartService.GetAllCarts(
+                    request.PageNumber,
+                    request.PageSize,
+                    request.HasTrackChanges ? request.TrackChanges : true,
+                    request.HasStatusId ? request.StatusId : CartStatusIds.Active);
 
-            if (result.Success && result.Data is not null)
-            {
-                response.Items.AddRange(result.Data.Select(MapToMessage));
+                if (result == null)
+                    throw new RpcException(new Status(
+                        StatusCode.InvalidArgument,
+                        "Invalid cart query parameters."));
+
+                var response = new GetAllCartsResponse
+                {
+                    Page = result.Page,
+                    PageSize = result.PageSize,
+                    TotalCount = result.TotalCount,
+                    TotalPages = result.TotalPages
+                };
+
+                response.Items.AddRange(result.Items.Select(MapCart));
+
+                return response;
             }
+            catch (RpcException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to retrieve carts.");
 
-            return response;
+                throw new RpcException(new Status(
+                    StatusCode.Internal,
+                    "Failed to retrieve carts."));
+            }
         }
 
-        // ===================== Validation =====================
-
-        private static void ValidateUpsertMessage(CartUpsertMessage message)
+        // -------------------- Get Cart By Cart ID --------------------
+        [RequiresPermission("cart.view")]
+        public override async Task<CartResponse> GetCartByCartId(GetCartByCartIdRequest request, ServerCallContext context)
         {
-            if (message.ProductId <= 0)
-                throw new RpcException(new Status(StatusCode.InvalidArgument, "ProductId must be greater than 0."));
+            if (request.CartId < 1)
+                throw new RpcException(new Status(
+                    StatusCode.InvalidArgument,
+                    "Invalid CartId."));
 
-            if (message.Quantity <= 0)
-                throw new RpcException(new Status(StatusCode.InvalidArgument, "Quantity must be greater than 0."));
-
-            if (string.IsNullOrWhiteSpace(message.UnitPrice) ||
-                !decimal.TryParse(message.UnitPrice, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal parsedPrice) ||
-                parsedPrice < 0)
+            try
             {
-                throw new RpcException(new Status(StatusCode.InvalidArgument, "UnitPrice must be a valid non-negative decimal value."));
+                var cart = await _cartService.GetCartByCartId(
+                    request.CartId,
+                    request.HasTrackChanges ? request.TrackChanges : true,
+                    request.HasStatusId ? request.StatusId : CartStatusIds.Active);
+
+                if (cart == null || cart.Id == 0)
+                    throw new RpcException(new Status(
+                        StatusCode.NotFound,
+                        "Cart not found."));
+
+                return new CartResponse
+                {
+                    Cart = MapCart(cart)
+                };
+            }
+            catch (RpcException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Failed to retrieve cart. CartId: {CartId}",
+                    request.CartId);
+
+                throw new RpcException(new Status(
+                    StatusCode.Internal,
+                    "Failed to retrieve cart."));
             }
         }
 
-        // ===================== Message <-> Dto Conversions =====================
-
-        private static CartMessage MapToMessage(CartDto dto)
+        // -------------------- Get Cart By User ID --------------------
+        [RequiresPermission("cart.view")]
+        public override async Task<CartResponse> GetCartByUserId(
+            GetCartByUserIdRequest request,
+            ServerCallContext context)
         {
-            return new CartMessage
+            int userId = GetAuthenticatedUserId(context);
+
+            if (request.UserId > 0 && request.UserId != userId)
+                throw new RpcException(new Status(
+                    StatusCode.PermissionDenied,
+                    "You cannot access another user's cart."));
+
+            try
+            {
+                var cart = await _cartService.GetCartByUserId(
+                    userId,
+                    request.HasTrackChanges ? request.TrackChanges : true,
+                    request.HasStatusId ? request.StatusId : CartStatusIds.Active);
+
+                if (cart == null || cart.Id == 0)
+                    throw new RpcException(new Status(
+                        StatusCode.NotFound,
+                        "Cart not found."));
+
+                return new CartResponse
+                {
+                    Cart = MapCart(cart)
+                };
+            }
+            catch (RpcException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Failed to retrieve cart. UserId: {UserId}",
+                    userId);
+
+                throw new RpcException(new Status(
+                    StatusCode.Internal,
+                    "Failed to retrieve cart."));
+            }
+        }
+
+        // -------------------- Modify Cart --------------------
+        [RequiresPermission("cart.update")]
+        public override async Task<ModifyCartResponse> ModifyCart(
+            ModifyCartRequest request,
+            ServerCallContext context)
+        {
+            int userId = GetAuthenticatedUserId(context);
+
+            if (request.Cart == null)
+                throw new RpcException(new Status(
+                    StatusCode.InvalidArgument,
+                    "Cart data is required."));
+
+            try
+            {
+                SaveCartDto cartDto = new SaveCartDto
+                {
+                    Id = request.Cart.Id,
+                    Items = request.Cart.Items.Select(i =>
+                        new SaveCartItemDto
+                        {
+                            ProductId = i.ProductId,
+                            Quantity = i.Quantity
+                        }).ToList()
+                };
+
+                var result = await _cartService.ModifyCart(
+                    cartDto, userId);
+
+                return new ModifyCartResponse
+                {
+                    Success = result.Item1,
+                    Message = result.Item2,
+                    Cart = result.Item3 == null
+                        ? null
+                        : MapCartEntity(result.Item3)
+                };
+            }
+            catch (RpcException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Failed to modify cart. UserId: {UserId}",
+                    userId);
+
+                throw new RpcException(new Status(
+                    StatusCode.Internal,
+                    "Failed to modify cart."));
+            }
+        }
+
+        // -------------------- Mapping Methods --------------------
+
+        private static Protos.Cart MapCart(CartDto dto)
+        {
+            var cart = new Protos.Cart
             {
                 Id = dto.Id,
                 UserId = dto.UserId,
-                ProductId = dto.ProductId,
-                Quantity = dto.Quantity,
-                UnitPrice = dto.UnitPrice.ToString(CultureInfo.InvariantCulture),
-                CreatedBy = dto.CreatedBy,
-                CreatedDate = Timestamp.FromDateTime(DateTime.SpecifyKind(dto.CreatedDate, DateTimeKind.Utc)),
-                IsDeleted = dto.IsDeleted
+                StatusId = dto.StatusId,
+                CreatedAt = Timestamp.FromDateTime(
+                    DateTime.SpecifyKind(dto.CreatedAt, DateTimeKind.Utc)),
+                CreatedBy = dto.CreatedBy
             };
+
+            if (dto.StatusName != null)
+                cart.StatusName = dto.StatusName;
+
+            if (dto.UpdatedAt.HasValue)
+            {
+                cart.UpdatedAt = Timestamp.FromDateTime(
+                    DateTime.SpecifyKind(
+                        dto.UpdatedAt.Value, DateTimeKind.Utc));
+            }
+
+            if (dto.UpdatedBy.HasValue)
+                cart.UpdatedBy = dto.UpdatedBy.Value;
+
+            cart.Items.AddRange(dto.Items.Select(MapCartItem));
+
+            return cart;
         }
 
-        private static CartUpsertDto MapToUpsertDto(CartUpsertMessage message, int userId)
+        private static Protos.CartItem MapCartItem(CartItemDto dto)
         {
-            return new CartUpsertDto
+            var item = new Protos.CartItem
             {
-                Id = message.Id,
-                UserId = userId,
-                ProductId = message.ProductId,
-                Quantity = message.Quantity,
-                UnitPrice = decimal.Parse(message.UnitPrice, NumberStyles.Number, CultureInfo.InvariantCulture)
+                Id = dto.Id,
+                CartId = dto.CartId,
+                ProductId = dto.ProductId,
+                Quantity = dto.Quantity,
+                UnitPrice = dto.UnitPrice.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture),
+                ReservationExpiresAt = Timestamp.FromDateTime(
+                    DateTime.SpecifyKind(
+                        dto.ReservationExpiresAt, DateTimeKind.Utc)),
+                StatusId = dto.StatusId,
+                CreatedAt = Timestamp.FromDateTime(
+                    DateTime.SpecifyKind(dto.CreatedAt, DateTimeKind.Utc)),
+                CreatedBy = dto.CreatedBy,
+                UnavailableQuantity = dto.UnavailableQuantity
             };
+
+            if (dto.StatusName != null)
+                item.StatusName = dto.StatusName;
+
+            if (dto.UpdatedAt.HasValue)
+            {
+                item.UpdatedAt = Timestamp.FromDateTime(
+                    DateTime.SpecifyKind(
+                        dto.UpdatedAt.Value, DateTimeKind.Utc));
+            }
+
+            if (dto.UpdatedBy.HasValue)
+                item.UpdatedBy = dto.UpdatedBy.Value;
+
+            return item;
+        }
+
+        // Used when ModifyCart returns a Cart entity.
+        // Adapt this method if your entity navigation properties differ.
+        private static Protos.Cart MapCartEntity(Models.Entities.Cart entity)
+        {
+            var dto = CartMappingExtensions.ToDto(entity);
+            return MapCart(dto);
+        }
+
+        // -------------------- Authentication --------------------
+
+        private static int GetAuthenticatedUserId(
+            ServerCallContext context)
+        {
+            var userId = context.GetHttpContext()
+                .User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+            if (!int.TryParse(userId, out int id) || id < 1)
+                throw new RpcException(new Status(
+                    StatusCode.Unauthenticated,
+                    "Valid user authentication is required."));
+
+            return id;
         }
     }
+
 }

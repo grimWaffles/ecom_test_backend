@@ -7,12 +7,14 @@ namespace OrderServiceGrpc.Repository
 {
     public interface IInventoryRepository
     {
-        Task<List<Inventory>> GetAllAsync(int pageNumber, int pageSize);
-        Task<List<Inventory>> GetByProductIdAsync(int productId);
+        Task<List<Inventory>> GetAllAsync(int pageNumber, int pageSize, bool track = false);
+        Task<List<Inventory>> GetByProductIdAsync(int productId, bool track = false);
         Task<Inventory> CreateAsync(Inventory entity, int userId);
         Task<Inventory?> UpdateAsync(Inventory entity, int userId);
         Task<bool> DeleteAsync(int id, int userId);
-        Task<List<Inventory>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize);
+        Task<List<Inventory>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false);
+        Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds);
+        Task<bool> ReserveInventoryRowAsync(int productId, int qty, int userId, DateTime now);
     }
 
     public class InventoryRepository : IInventoryRepository
@@ -31,13 +33,13 @@ namespace OrderServiceGrpc.Repository
             _uowContext = uowContext;
         }
 
-        public async Task<List<Inventory>> GetAllAsync(int pageNumber, int pageSize)
+        public async Task<List<Inventory>> GetAllAsync(int pageNumber, int pageSize, bool track = false)
         {
             _logger.LogInformation("Fetching Inventory — PageNumber: {PageNumber}, PageSize: {PageSize}", pageNumber, pageSize);
             try
             {
                 IQueryable<Inventory> query = _context.Inventory
-                    .AsNoTracking()
+
                     .Where(x => !x.IsDeleted)
                     .OrderBy(x => x.Id)
                     .Skip((pageNumber - 1) * pageSize)
@@ -55,13 +57,13 @@ namespace OrderServiceGrpc.Repository
             }
         }
 
-        public async Task<List<Inventory>> GetByProductIdAsync(int productId)
+        public async Task<List<Inventory>> GetByProductIdAsync(int productId, bool track = false)
         {
             _logger.LogInformation("Fetching Inventory with ProductId: {ProductId}", productId);
             try
             {
                 IQueryable<Inventory> query = _context.Inventory
-                    .AsNoTracking()
+
                     .Where(x => !x.IsDeleted && x.ProductId == productId);
 
                 List<Inventory> records = await query.ToListAsync();
@@ -188,7 +190,7 @@ namespace OrderServiceGrpc.Repository
             }
         }
 
-        public async Task<List<Inventory>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize)
+        public async Task<List<Inventory>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false)
         {
             _logger.LogInformation(
                 "Fetching Inventory — ProductCategoryId: {ProductCategoryId}, PageNumber: {PageNumber}, PageSize: {PageSize}",
@@ -196,7 +198,7 @@ namespace OrderServiceGrpc.Repository
             try
             {
                 IQueryable<Inventory> query = _context.Inventory
-                    .AsNoTracking()
+
                     .Where(x => !x.IsDeleted && x.ProductCategoryId == productCategoryId);
 
                 query = query
@@ -211,6 +213,46 @@ namespace OrderServiceGrpc.Repository
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error fetching Inventory for ProductCategoryId: {ProductCategoryId}", productCategoryId);
+                throw;
+            }
+        }
+
+        public async Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds)
+        {
+            _logger.LogInformation(
+                "Fetching Inventory using {x} productIds", productIds.Count());
+            try
+            {
+                return await _context.Inventory
+                    .Where(iv => productIds
+                    .Contains(iv.ProductId) && !iv.IsDeleted)
+                    .ToListAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error fetching Inventory for productIds");
+                throw;
+            }
+        }
+        public async Task<bool> ReserveInventoryRowAsync(int productId, int qty, int userId, DateTime now)
+        {
+            try
+            {
+                int rows = await _context.Inventory
+                    .Where(i => i.ProductId == productId
+                             && i.Quantity - i.ReservedQuantity >= qty)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(i => i.ReservedQuantity, i => i.ReservedQuantity + qty)
+                        .SetProperty(i => i.ModifiedBy, userId)
+                        .SetProperty(i => i.ModifiedDate, now));
+                if (rows != 1)
+                    return false;
+
+                return true;
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Failed to Reserve inventory");
                 throw;
             }
         }

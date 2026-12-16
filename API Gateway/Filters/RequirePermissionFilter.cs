@@ -27,8 +27,9 @@ namespace API_Gateway.Filters
                 if (permissionToSet != "")
                 {
                     int roleId = Convert.ToInt32(_tokenHelper.GetClaimValueFromToken("RoleId"));
+                    int userId = Convert.ToInt32(_tokenHelper.GetClaimValueFromToken("UserId"));
 
-                    _tokenHelper.GenerateAndStoreServiceToken(roleId, permissionToSet);
+                    _tokenHelper.GenerateAndStoreServiceToken(userId,roleId, permissionToSet);
                 }
             }
 

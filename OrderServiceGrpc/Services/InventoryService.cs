@@ -1,17 +1,22 @@
-﻿using OrderServiceGrpc.Models.Dtos;
+﻿using Microsoft.EntityFrameworkCore;
+using OrderServiceGrpc.Database;
+using OrderServiceGrpc.Models.Dtos;
 using OrderServiceGrpc.Models.Entities;
 using OrderServiceGrpc.Repository;
+using System.Diagnostics;
 
 namespace OrderServiceGrpc.Services
 {
     public interface IInventoryService
     {
-        Task<List<InventoryDto>> GetAllAsync(int pageNumber, int pageSize);
-        Task<List<InventoryDto>> GetByProductIdAsync(int productId);
+        Task<List<InventoryDto>> GetAllAsync(int pageNumber, int pageSize, bool track = false);
+        Task<List<InventoryDto>> GetByProductIdAsync(int productId, bool track = false);
         Task<InventoryDto> CreateAsync(InventoryUpsertDto dto, int userId);
         Task<InventoryDto?> UpdateAsync(InventoryUpsertDto dto, int userId);
         Task<bool> DeleteAsync(int id, int userId);
-        Task<List<InventoryDto>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize);
+        Task<List<InventoryDto>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false);
+        Task<List<Inventory>> GetInventoryDictionaryByProductIds(List<int> productIds);
+        Task<bool> ReserveInventoryAsync(Dictionary<int, int> cartItemDic, int userId);
     }
 
     public class InventoryService : IInventoryService
@@ -27,20 +32,20 @@ namespace OrderServiceGrpc.Services
             _logger = logger;
         }
 
-        public async Task<List<InventoryDto>> GetAllAsync(int pageNumber, int pageSize)
+        public async Task<List<InventoryDto>> GetAllAsync(int pageNumber, int pageSize, bool track = false)
         {
             _logger.LogInformation("Getting Inventory — PageNumber: {PageNumber}, PageSize: {PageSize}", pageNumber, pageSize);
 
-            List<Inventory> entities = await _repository.GetAllAsync(pageNumber, pageSize);
+            List<Inventory> entities = await _repository.GetAllAsync(pageNumber, pageSize, track);
 
             return entities.Select(MapToDto).ToList();
         }
 
-        public async Task<List<InventoryDto>> GetByProductIdAsync(int productId)
+        public async Task<List<InventoryDto>> GetByProductIdAsync(int productId, bool track = false)
         {
             _logger.LogInformation("Getting Inventory with ProductId: {ProductId}", productId);
 
-            List<Inventory> entities = await _repository.GetByProductIdAsync(productId);
+            List<Inventory> entities = await _repository.GetByProductIdAsync(productId, track);
 
             return entities.Select(MapToDto).ToList();
         }
@@ -53,7 +58,7 @@ namespace OrderServiceGrpc.Services
             {
                 ProductId = dto.ProductId,
                 ProductCategoryId = dto.ProductCategoryId,
-                Quantity = dto.Quantity
+                Quantity = dto.Quantity,
             };
 
             Inventory created = await _repository.CreateAsync(entity, userId);
@@ -70,7 +75,7 @@ namespace OrderServiceGrpc.Services
                 Id = dto.Id,
                 ProductId = dto.ProductId,
                 ProductCategoryId = dto.ProductCategoryId,
-                Quantity = dto.Quantity
+                Quantity = dto.Quantity,
             };
 
             Inventory? updated = await _repository.UpdateAsync(entity, userId);
@@ -91,15 +96,42 @@ namespace OrderServiceGrpc.Services
             return await _repository.DeleteAsync(id, userId);
         }
 
-        public async Task<List<InventoryDto>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize)
+        public async Task<List<InventoryDto>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false)
         {
             _logger.LogInformation(
                 "Getting Inventory — ProductCategoryId: {ProductCategoryId}, PageNumber: {PageNumber}, PageSize: {PageSize}",
                 productCategoryId, pageNumber, pageSize);
 
-            List<Inventory> entities = await _repository.GetByProductCategoryAsync(productCategoryId, pageNumber, pageSize);
+            List<Inventory> entities = await _repository.GetByProductCategoryAsync(productCategoryId, pageNumber, pageSize, track);
 
             return entities.Select(MapToDto).ToList();
+        }
+
+        public async Task<List<Inventory>> GetInventoryDictionaryByProductIds(List<int> productIds)
+        {
+            _logger.LogInformation("Getting Inventory with ProductId: {ProductId}", productIds);
+
+            List<Inventory> entities = await _repository.GetInventoryByProductIds(productIds);
+
+            return entities;
+        }
+
+        public async Task<bool> ReserveInventoryAsync(Dictionary<int, int> cartItemDic, int userId)
+        {
+            var now = DateTime.UtcNow;
+            bool result = false;
+            // consistent order avoids deadlocks between concurrent checkouts
+            foreach (var (productId, qty) in cartItemDic.OrderBy(kv => kv.Key))
+            {
+                result = await _repository.ReserveInventoryRowAsync(productId,qty,userId, now);
+                
+                if (!result)
+                {
+                    break;
+                }
+            }
+
+            return result;
         }
 
         private static InventoryDto MapToDto(Inventory entity)
@@ -110,6 +142,8 @@ namespace OrderServiceGrpc.Services
                 ProductId = entity.ProductId,
                 ProductCategoryId = entity.ProductCategoryId,
                 Quantity = entity.Quantity,
+                ReservedQuantity = entity.ReservedQuantity,
+                AvailableQuantity = entity.Quantity - entity.ReservedQuantity,
                 CreatedBy = entity.CreatedBy,
                 CreatedDate = entity.CreatedDate,
                 ModifiedBy = entity.ModifiedBy,

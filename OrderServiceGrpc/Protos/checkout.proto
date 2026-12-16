@@ -1,0 +1,21 @@
+syntax = "proto3";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+option csharp_namespace = "OrderServiceGrpc.Protos";
+
+service CheckoutService{
+	rpc CheckoutCart (CheckoutCartRequest) returns (CheckoutCartResponse);
+}
+
+// -------------------- Checkout Cart --------------------
+
+message CheckoutCartRequest {
+    int32 cart_id = 1;
+}
+
+message CheckoutCartResponse {
+    bool success = 1;
+    string message = 2;
+    optional int32 cart_id = 3;
+}

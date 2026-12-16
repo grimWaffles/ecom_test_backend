@@ -1,99 +1,124 @@
-using API_Gateway.AuthHandlers.PolicyProviders;
+﻿using API_Gateway.AuthHandlers.PolicyProviders;
 using API_Gateway.Filters;
 using API_Gateway.Grpc;
-using API_Gateway.Helpers;
-using API_Gateway.Models;
-using API_Gateway.Models.Dtos;
-using API_Gateway.Services;
+using ApiGateway.Models.Dtos;
 using ApiGateway.Protos;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Threading.Tasks;
+using System.Security.Claims;
+
 namespace API_Gateway.Controllers
 {
+
     [ApiController]
-    [Route("api/[controller]")]
+    [Route("api/carts")]
     [ServiceFilter(typeof(RequirePermissionFilter))]
     [Authorize]
     public class CartController : ControllerBase
     {
         private readonly ICartGrpcClient _grpcClient;
-        private readonly ITokenHelper _tokenHelper;
 
-        public CartController(ICartGrpcClient grpcClient, ITokenHelper tokenHelper)
+        public CartController(ICartGrpcClient grpcClient)
         {
             _grpcClient = grpcClient;
-            _tokenHelper = tokenHelper;
         }
+
+        private int GetUserId()
+        {
+            var claim = User.FindFirst(ClaimTypes.NameIdentifier);
+
+            if (claim == null ||
+                !int.TryParse(claim.Value, out int userId))
+            {
+                throw new UnauthorizedAccessException(
+                    "User ID not found in token.");
+            }
+
+            return userId;
+        }
+
+        // -------------------- Get All Carts --------------------
 
         [HttpGet]
-        [Route("")]
         [RequiresPermission("cart.view")]
-        public async Task<IActionResult> ViewCart()
+        public async Task<IActionResult> GetAllCarts(
+            [FromQuery] int pageNumber = 1,
+            [FromQuery] int pageSize = 10,
+            [FromQuery] int statusId = CartStatusIds.Active)
         {
-            var request = new ViewCartRequest()
-            {
-                UserId = Convert.ToInt32(_tokenHelper.GetClaimValueFromToken("UserId"))
-            };
+            if (pageNumber < 1 || pageSize < 1 || statusId < 1)
+                return BadRequest("Invalid pagination or status parameters.");
 
-            CartListResponse response = await _grpcClient.ViewCartAsync(request);
+            var response = await _grpcClient.GetAllCartsAsync(
+                pageNumber, pageSize, false, statusId);
 
-            if (!response.Success)
-                return BadRequest(new { response.Message });
-
-            List<CartDto> items = response.Items.Select(CustomConverters.CartProtoToDto).ToList();
-            return Ok(items);
+            return response != null
+                ? Ok(response)
+                : StatusCode(500, "Failed to retrieve carts.");
         }
 
-        [HttpPost]
-        [Route("add")]
-        [RequiresPermission("cart.create")]
-        public async Task<IActionResult> AddToCart([FromBody] CartUpsertDto cart)
+        // -------------------- Get Cart By Cart ID --------------------
+
+        [HttpGet("{cartId:int}")]
+        [RequiresPermission("cart.view")]
+        public async Task<IActionResult> GetCartByCartId(int cartId)
         {
-            var request = new AddToCartRequest
-            {
-                Cart = CustomConverters.CartDtoToProto(cart)
-            };
+            if (cartId < 1)
+                return BadRequest("Invalid CartId.");
 
-            CartResponse response = await _grpcClient.AddToCartAsync(request);
+            var response = await _grpcClient.GetCartByCartIdAsync(
+                cartId, false);
 
-            if (!response.Success)
-                return BadRequest(new { response.Message });
+            if (response == null)
+                return StatusCode(500, "Failed to retrieve cart.");
 
-            return Ok(CustomConverters.CartProtoToDto(response.Cart));
+            if (response.Cart == null || response.Cart.Id == 0)
+                return NotFound("Cart not found.");
+
+            return Ok(response.Cart);
         }
 
-        [HttpPut]
-        [Route("update")]
-        [RequiresPermission("cart.update")]
-        public async Task<IActionResult> UpdateCartItem([FromBody] CartUpsertDto cart)
+        // -------------------- Get Cart By User ID --------------------
+
+        [HttpGet("user")]
+        [RequiresPermission("cart.view")]
+        public async Task<IActionResult> GetCartByUserId()
         {
-            var request = new UpdateCartItemRequest
-            {
-                Cart = CustomConverters.CartDtoToProto(cart)
-            };
+            int userId = GetUserId();
 
-            CartResponse response = await _grpcClient.UpdateCartItemAsync(request);
+            var response = await _grpcClient.GetCartByUserIdAsync(
+                userId, false);
 
-            if (!response.Success)
-                return BadRequest(new { response.Message });
+            if (response == null)
+                return StatusCode(500, "Failed to retrieve cart.");
 
-            return Ok(CustomConverters.CartProtoToDto(response.Cart));
+            if (response.Cart == null || response.Cart.Id == 0)
+                return NotFound("Cart not found.");
+
+            return Ok(response.Cart);
         }
 
-        [HttpDelete]
-        [Route("{cartId}")]
-        [RequiresPermission("cart.delete")]
-        public async Task<IActionResult> RemoveFromCart(long cartId)
+        // -------------------- Modify Cart --------------------
+
+        [HttpPost("modify")]
+        [RequiresPermission("cart.modify")]
+        public async Task<IActionResult> ModifyCart(
+            [FromBody] SaveCartDto dto)
         {
-            var request = new RemoveFromCartRequest { CartId = cartId, UserId = Convert.ToInt32(_tokenHelper.GetClaimValueFromToken("UserId")) };
-            RemoveFromCartResponse response = await _grpcClient.RemoveFromCartAsync(request);
+            if (dto == null)
+                return BadRequest("Cart data is required.");
 
-            if (!response.Success)
-                return BadRequest(new { response.Message });
+            int userId = GetUserId();
 
-            return Ok(new { response.Success });
+            var response = await _grpcClient.ModifyCartAsync(
+                userId, dto);
+
+            if (response == null)
+                return StatusCode(500, "Failed to modify cart.");
+
+            return response.Success
+                ? Ok(response)
+                : BadRequest(response.Message);
         }
     }
-
 }
