@@ -47,64 +47,29 @@ namespace OrderServiceGrpc.Services.BackgroundServices
         private async Task CleanInventoryReservations(CancellationToken cancellationToken)
         {
             using IServiceScope scope = _scopeFactory.CreateScope();
-            AppDbContext _context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var cartService = scope.ServiceProvider.GetRequiredService<ICartService>();
+            var inventoryService = scope.ServiceProvider.GetRequiredService<IInventoryService>();
 
-            await using IDbContextTransaction transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
             try
             {
                 DateTime now = DateTime.UtcNow;
 
-                List<CartItem> expiredItems = await _context.CartItems
-                    .Where(ci => !ci.IsDeleted
-                              && ci.StatusId == CartItemStatusIds.Reserved
-                              && ci.ReservationExpiresAt < now)
-                    .ToListAsync(cancellationToken);
-
+                List<CartItem> expiredItems = await cartService.GetExpiredReservedItems(now, cancellationToken);
                 if (expiredItems.Count == 0)
                     return;
 
-                foreach (CartItem item in expiredItems)
-                {
-                    item.StatusId = CartItemStatusIds.Processing;
-                    item.UpdatedAt = now;
-                    item.UpdatedBy = _systemUserId;
-                    item.ReservationExpiresAt = now;
-                }
+                cartService.MarkItemsReservationExpired(expiredItems, now, _systemUserId);
 
-                List<int> cartIdsToUpdate = expiredItems.Select(x => x.CartId).Distinct().ToList();
+                await cartService.ReactivateCheckedOutCarts(
+                    expiredItems.Select(x => x.CartId), now, _systemUserId, cancellationToken);
 
-                List<Cart> cartsToUpdate = await _context.Carts.Where(c => cartIdsToUpdate.Contains(c.Id) && c.StatusId == CartStatusIds.CheckedOut).ToListAsync(cancellationToken);
-                
-                foreach(Cart c in cartsToUpdate)
-                {
-                    c.StatusId = CartStatusIds.Active;
-                    c.UpdatedAt = now;
-                    c.UpdatedBy = _systemUserId;
-                }
+                Dictionary<int, int> toRelease = cartService.SumQuantitiesByProduct(expiredItems);
+                await inventoryService.ReleaseReservedQuantities(toRelease, now, _systemUserId, cancellationToken);
 
-                Dictionary<int, int> toRelease = expiredItems
-                    .GroupBy(x => x.ProductId)
-                    .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
-
-                List<Inventory> inventories = await _context.Inventory
-                    .Where(inv => !inv.IsDeleted && toRelease.Keys.Contains(inv.ProductId))
-                    .ToListAsync(cancellationToken);
-
-                foreach (Inventory inv in inventories)
-                {
-                    int release = toRelease[inv.ProductId];
-
-                    if (inv.ReservedQuantity < release)
-                        _logger.LogWarning("ReservedQuantity drift for product {productId}: reserved {reserved}, releasing {release}",
-                            inv.ProductId, inv.ReservedQuantity, release);
-
-                    inv.ReservedQuantity = Math.Max(0, inv.ReservedQuantity - release);
-                    inv.ModifiedBy = _systemUserId;
-                    inv.ModifiedDate = now;
-                }
-
-                await _context.SaveChangesAsync(cancellationToken);
+                await context.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
             catch (OperationCanceledException)

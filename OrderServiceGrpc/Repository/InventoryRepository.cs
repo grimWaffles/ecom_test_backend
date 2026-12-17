@@ -14,6 +14,7 @@ namespace OrderServiceGrpc.Repository
         Task<bool> DeleteAsync(int id, int userId);
         Task<List<Inventory>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false);
         Task<List<Inventory>> GetInventoryByProductIds(List<int> productIds);
+        Task<List<Inventory>> GetReservedQuantitiesForRelease(List<int> productIds, CancellationToken ct);
         Task<bool> ReserveInventoryRowAsync(int productId, int qty, int userId, DateTime now);
     }
 
@@ -234,6 +235,7 @@ namespace OrderServiceGrpc.Repository
                 throw;
             }
         }
+        
         public async Task<bool> ReserveInventoryRowAsync(int productId, int qty, int userId, DateTime now)
         {
             try
@@ -253,6 +255,23 @@ namespace OrderServiceGrpc.Repository
             catch (Exception e)
             {
                 _logger.LogError(e, "Failed to Reserve inventory");
+                throw;
+            }
+        }
+
+        public async Task<List<Inventory>> GetReservedQuantitiesForRelease(List<int> productIds, CancellationToken ct)
+        {
+            try
+            {
+                List<Inventory> inventories = await _context.Inventory
+                    .Where(inv => !inv.IsDeleted && productIds.Contains(inv.ProductId))
+                    .ToListAsync(ct);
+
+                return inventories;
+            }
+            catch(Exception e)
+            {
+                _logger.LogError(e, "Failed to release inventory on {date}", DateTime.UtcNow);
                 throw;
             }
         }

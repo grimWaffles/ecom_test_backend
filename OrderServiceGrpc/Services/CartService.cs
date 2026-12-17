@@ -17,6 +17,11 @@ namespace OrderServiceGrpc.Services
         Task<Cart> GetCartByCartIdAndUserId(int cartId, int userId, bool trackChanges = true, int statusId = CartStatusIds.Active);
         void MarkCartItemAvailability(ICollection<CartItem> items, Dictionary<int, int> invDic, int userId, int reservationMinutes);
         Task<bool> UpdateCartStatusBeforeCheckout(int cartId, int userId);
+
+        Task<List<CartItem>> GetExpiredReservedItems(DateTime now, CancellationToken ct);
+        void MarkItemsReservationExpired(IEnumerable<CartItem> items, DateTime now, int systemUserId);
+        Task ReactivateCheckedOutCarts(IEnumerable<int> cartIds, DateTime now, int systemUserId, CancellationToken ct);
+        Dictionary<int, int> SumQuantitiesByProduct(IEnumerable<CartItem> items);
     }
 
     public class CartService : ICartService
@@ -263,6 +268,49 @@ namespace OrderServiceGrpc.Services
             }
 
             return result;
+        }
+
+        public async Task<List<CartItem>> GetExpiredReservedItems(DateTime now, CancellationToken ct)
+        {
+            return await _context.CartItems
+                .Where(ci => !ci.IsDeleted
+                          && ci.StatusId == CartItemStatusIds.Reserved
+                          && ci.ReservationExpiresAt < now)
+                .ToListAsync(ct);
+        }
+
+        public void MarkItemsReservationExpired(IEnumerable<CartItem> items, DateTime now, int systemUserId)
+        {
+            foreach (CartItem item in items)
+            {
+                item.StatusId = CartItemStatusIds.Processing;
+                item.UpdatedAt = now;
+                item.UpdatedBy = systemUserId;
+                item.ReservationExpiresAt = now;
+            }
+        }
+
+        public async Task ReactivateCheckedOutCarts(IEnumerable<int> cartIds, DateTime now, int systemUserId, CancellationToken ct)
+        {
+            List<int> ids = cartIds.Distinct().ToList();
+
+            List<Cart> carts = await _context.Carts
+                .Where(c => ids.Contains(c.Id) && c.StatusId == CartStatusIds.CheckedOut)
+                .ToListAsync(ct);
+
+            foreach (Cart c in carts)
+            {
+                c.StatusId = CartStatusIds.Active;
+                c.UpdatedAt = now;
+                c.UpdatedBy = systemUserId;
+            }
+        }
+
+        public Dictionary<int, int> SumQuantitiesByProduct(IEnumerable<CartItem> items)
+        {
+            return items
+                .GroupBy(x => x.ProductId)
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
         }
 
         private async Task<(bool, string, Cart?)> InsertCartAsync(Cart cart, int userId)

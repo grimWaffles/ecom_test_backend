@@ -17,6 +17,7 @@ namespace OrderServiceGrpc.Services
         Task<List<InventoryDto>> GetByProductCategoryAsync(int productCategoryId, int pageNumber, int pageSize, bool track = false);
         Task<List<Inventory>> GetInventoryDictionaryByProductIds(List<int> productIds);
         Task<bool> ReserveInventoryAsync(Dictionary<int, int> cartItemDic, int userId);
+        Task ReleaseReservedQuantities(Dictionary<int, int> toRelease, DateTime now, int systemUserId, CancellationToken ct);
     }
 
     public class InventoryService : IInventoryService
@@ -132,6 +133,27 @@ namespace OrderServiceGrpc.Services
             }
 
             return result;
+        }
+
+        public async Task ReleaseReservedQuantities(Dictionary<int, int> toRelease, DateTime now, int systemUserId, CancellationToken ct)
+        {
+            List<int> productIds = toRelease.Keys.ToList();
+
+            List<Inventory> inventories = await _repository.GetReservedQuantitiesForRelease(productIds,ct);
+
+            foreach (Inventory inv in inventories)
+            {
+                int release = toRelease[inv.ProductId];
+
+                if (inv.ReservedQuantity < release)
+                    _logger.LogWarning(
+                        "ReservedQuantity drift for product {productId}: reserved {reserved}, releasing {release}",
+                        inv.ProductId, inv.ReservedQuantity, release);
+
+                inv.ReservedQuantity = Math.Max(0, inv.ReservedQuantity - release);
+                inv.ModifiedBy = systemUserId;
+                inv.ModifiedDate = now;
+            }
         }
 
         private static InventoryDto MapToDto(Inventory entity)
