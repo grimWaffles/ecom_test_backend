@@ -13,7 +13,7 @@ namespace OrderServiceGrpc.Services.BackgroundServices
     {
         private readonly ILogger<InventoryReservationCleanerService> _logger;
         private readonly IServiceScopeFactory _scopeFactory;
-        private readonly int SystemUserId = 1;
+        private readonly int _systemUserId = 1;
         private const int DelayInSeconds = 6000;
 
         public InventoryReservationCleanerService(ILogger<InventoryReservationCleanerService> logger, IServiceScopeFactory scopeFactory)
@@ -68,8 +68,19 @@ namespace OrderServiceGrpc.Services.BackgroundServices
                 {
                     item.StatusId = CartItemStatusIds.Processing;
                     item.UpdatedAt = now;
-                    item.UpdatedBy = SystemUserId;
+                    item.UpdatedBy = _systemUserId;
                     item.ReservationExpiresAt = now;
+                }
+
+                List<int> cartIdsToUpdate = expiredItems.Select(x => x.CartId).Distinct().ToList();
+
+                List<Cart> cartsToUpdate = await _context.Carts.Where(c => cartIdsToUpdate.Contains(c.Id) && c.StatusId == CartStatusIds.CheckedOut).ToListAsync(cancellationToken);
+                
+                foreach(Cart c in cartsToUpdate)
+                {
+                    c.StatusId = CartStatusIds.Active;
+                    c.UpdatedAt = now;
+                    c.UpdatedBy = _systemUserId;
                 }
 
                 Dictionary<int, int> toRelease = expiredItems
@@ -89,7 +100,7 @@ namespace OrderServiceGrpc.Services.BackgroundServices
                             inv.ProductId, inv.ReservedQuantity, release);
 
                     inv.ReservedQuantity = Math.Max(0, inv.ReservedQuantity - release);
-                    inv.ModifiedBy = SystemUserId;
+                    inv.ModifiedBy = _systemUserId;
                     inv.ModifiedDate = now;
                 }
 

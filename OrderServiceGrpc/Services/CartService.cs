@@ -15,7 +15,7 @@ namespace OrderServiceGrpc.Services
         Task<CartDto> GetCartByUserId(int userId, bool trackChanges = true, int statusId = CartStatusIds.Active);
         Task<(bool, string, Cart?)> ModifyCart(SaveCartDto cart, int userId);
         Task<Cart> GetCartByCartIdAndUserId(int cartId, int userId, bool trackChanges = true, int statusId = CartStatusIds.Active);
-        ICollection<CartItem> MarkCartItemAvailability(ICollection<CartItem> items, Dictionary<int, int> invDic, int userId);
+        void MarkCartItemAvailability(ICollection<CartItem> items, Dictionary<int, int> invDic, int userId, int reservationMinutes);
         Task<bool> UpdateCartStatusBeforeCheckout(int cartId, int userId);
     }
 
@@ -173,19 +173,20 @@ namespace OrderServiceGrpc.Services
             }
         }
 
-        public ICollection<CartItem> MarkCartItemAvailability(ICollection<CartItem> items, Dictionary<int, int> invDic, int userId)
+        public void MarkCartItemAvailability(ICollection<CartItem> items, Dictionary<int, int> invDic, int userId, int reservationMinutes)
         {
+            DateTime now = DateTime.UtcNow;
+
             foreach (CartItem ci in items)
             {
                 invDic.TryGetValue(ci.ProductId, out int availableInventory);
 
                 ci.StatusId = (availableInventory == 0 || ci.Quantity > availableInventory) ? CartItemStatusIds.Unavailable : CartItemStatusIds.Reserved;
                 ci.UnavailableQuantity = ci.StatusId == CartItemStatusIds.Unavailable ? ci.Quantity - availableInventory : 0;
-                ci.UpdatedAt = DateTime.UtcNow;
+                ci.ReservationExpiresAt = ci.StatusId == CartItemStatusIds.Unavailable ? ci.ReservationExpiresAt : now.AddMinutes(reservationMinutes);
+                ci.UpdatedAt = now;
                 ci.UpdatedBy = userId;
             }
-
-            return items;
         }
 
         public async Task<bool> UpdateCartStatusBeforeCheckout(int cartId, int userId)
