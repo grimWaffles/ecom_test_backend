@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using OrderServiceGrpc.Database;
 using OrderServiceGrpc.Helpers;
 using OrderServiceGrpc.Helpers.Converters;
+using OrderServiceGrpc.Models;
 using OrderServiceGrpc.Models.Dtos;
 using OrderServiceGrpc.Models.Entities;
 using OrderServiceGrpc.Protos;
@@ -22,91 +23,118 @@ namespace OrderServiceGrpc.Services
         private readonly ILogger<CheckoutService> _logger;
         private readonly ICartService _cartService;
         private readonly IInventoryService _inventoryService;
+        private readonly IOrderService _orderService;
+        private readonly IOrderOutboxService _orderOutboxService;
         private readonly IConfiguration _config;
         private readonly int _reservationMinutes = 10;
 
-        public CheckoutService(ILogger<CheckoutService> logger, AppDbContext dbContext, IConfiguration config, ICartService cartService, IInventoryService inventoryService)
+        public CheckoutService(ILogger<CheckoutService> logger, AppDbContext dbContext, IConfiguration config, ICartService cartService, IInventoryService inventoryService, IOrderService orderService, IOrderOutboxService orderOutboxService)
         {
-            _logger = logger; _context = dbContext; _config = config; _cartService = cartService; _inventoryService = inventoryService;
+            _logger = logger; _context = dbContext; _config = config; _cartService = cartService; _inventoryService = inventoryService; _orderService = orderService; _orderOutboxService = orderOutboxService;
             _reservationMinutes = config.GetSection("InventoryLockInMinutes") != null ? Convert.ToInt32(config.GetSection("InventoryLockInMinutes").Value) : _reservationMinutes;
         }
-         
+
         public async Task<(bool, CartDto?)> CheckoutCartAsync(int cartId, int userId)
         {
-            (bool status, CartDto? result) = await ProcessUserCart(cartId, userId);
-
-            if (!status)
+            try
             {
+                await _context.BeginTransactionAsync();
+
+                (bool status, CartDto? result) = await ProcessUserCart(cartId, userId);
+
+                if (!status)
+                {
+                    return (status, result);
+                }
+
+                OrderDto orderDtoToInsert = OrderCartMapper.ToOrder(result);
+
+                ConsumerResponseModel responseModel = await _orderService.CreateOrder(orderDtoToInsert, userId);
+
+                int insertedOrderId = responseModel.InsertedOrderId;
+
+                ConsumerResponseModel resModel = await _orderService.GetOrderById(insertedOrderId);
+
+                OrderOutbox outboxEntry = new OrderOutbox()
+                {
+                    AggregateId = insertedOrderId,
+                    AggregateType = "Order",
+                    EventType = "OrderCreated",
+                    Topic = "order-create-success",
+                    PartitionKey = insertedOrderId.ToString(),
+                    Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(OrderMapper.DtoToEntity(resModel.Order))),
+                    Headers = "{}",
+                    StatusId = 1, // Assuming 1 is the status for 'Pending'
+                    RetryCount = 0,
+                    CreatedAt = DateTime.UtcNow,
+                    ScheduledAt = DateTime.UtcNow
+                };
+
+                await _orderOutboxService.CreateAsync(outboxEntry);
+
+                await _context.SaveChangesAsync();
+                await _context.CommitTransactionAsync();
+
                 return (status, result);
             }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Failed to checkout cart");
+                await _context.RollbackTransactionAsync();
 
-            // TODO Call create order
-
-            //TODO Call OrderOutbox
-            //For create order
-            //OrderOutbox outboxEntry = new OrderOutbox()
-            //{
-            //    AggregateId = insertedOrderId,
-            //    AggregateType = "Order",
-            //    EventType = "OrderCreated",
-            //    Topic = "order-create-success",
-            //    PartitionKey = insertedOrderId.ToString(),
-            //    Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(model)),
-            //    Headers = "{}",
-            //    StatusId = 1, // Assuming 1 is the status for 'Pending'
-            //    RetryCount = 0,
-            //    CreatedAt = DateTime.UtcNow,
-            //    ScheduledAt = DateTime.UtcNow
-            //};
-
-            //await _uow.Outbox.CreateAsync(outboxEntry);
-
-            //For Update Order
-            //OrderOutbox outboxEntry = new OrderOutbox()
-            //{
-            //    AggregateId = dto.Id,
-            //    AggregateType = "Order",
-            //    EventType = "OrderUpdated",
-            //    Topic = "order-update-success",
-            //    PartitionKey = dto.Id.ToString(),
-            //    Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(dbModel)),
-            //    Headers = "{}",
-            //    StatusId = 1, // Assuming 1 is the status for 'Pending'
-            //    RetryCount = 0,
-            //    CreatedAt = DateTime.UtcNow,
-            //    ScheduledAt = DateTime.UtcNow
-            //};
-
-            //await _uow.Outbox.CreateAsync(outboxEntry);
-
-            //For Delete
-
-            //Insert #2 - Outbox entry
-            //OrderOutbox outboxEntry = new OrderOutbox()
-            //{
-            //    AggregateId = orderId,
-            //    AggregateType = "Order",
-            //    EventType = "OrderDeleted",
-            //    Topic = "order-delete-success",
-            //    PartitionKey = orderId.ToString(),
-            //    Payload = System.Text.Json.JsonSerializer.Serialize(new { orderId = orderId, userId = userId }),
-            //    Headers = "{}",
-            //    StatusId = 1, // Assuming 1 is the status for 'Pending'
-            //    RetryCount = 0,
-            //    CreatedAt = DateTime.UtcNow,
-            //    ScheduledAt = DateTime.UtcNow
-            //};
-
-            //await _uow.Outbox.CreateAsync(outboxEntry);
-
-
-            return (status, result);
+                return (false, null);
+            }
         }
+
+
+        // TODO Call create order
+
+        //TODO Call OrderOutbox
+
+
+        //await _uow.Outbox.CreateAsync(outboxEntry);
+
+        //For Update Order
+        //OrderOutbox outboxEntry = new OrderOutbox()
+        //{
+        //    AggregateId = dto.Id,
+        //    AggregateType = "Order",
+        //    EventType = "OrderUpdated",
+        //    Topic = "order-update-success",
+        //    PartitionKey = dto.Id.ToString(),
+        //    Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(dbModel)),
+        //    Headers = "{}",
+        //    StatusId = 1, // Assuming 1 is the status for 'Pending'
+        //    RetryCount = 0,
+        //    CreatedAt = DateTime.UtcNow,
+        //    ScheduledAt = DateTime.UtcNow
+        //};
+
+        //await _uow.Outbox.CreateAsync(outboxEntry);
+
+        //For Delete
+
+        //Insert #2 - Outbox entry
+        //OrderOutbox outboxEntry = new OrderOutbox()
+        //{
+        //    AggregateId = orderId,
+        //    AggregateType = "Order",
+        //    EventType = "OrderDeleted",
+        //    Topic = "order-delete-success",
+        //    PartitionKey = orderId.ToString(),
+        //    Payload = System.Text.Json.JsonSerializer.Serialize(new { orderId = orderId, userId = userId }),
+        //    Headers = "{}",
+        //    StatusId = 1, // Assuming 1 is the status for 'Pending'
+        //    RetryCount = 0,
+        //    CreatedAt = DateTime.UtcNow,
+        //    ScheduledAt = DateTime.UtcNow
+        //};
+
+        //await _uow.Outbox.CreateAsync(outboxEntry);
 
         private async Task<(bool, CartDto?)> ProcessUserCart(int cartId, int userId)
         {
-            await using IDbContextTransaction transaction = await _context.Database.BeginTransactionAsync();
-            
+
             try
             {
                 //Mark the cart as checked-out to avoid double taps
@@ -126,10 +154,10 @@ namespace OrderServiceGrpc.Services
 
                 //Get Inventory dictionary for the items in cart
                 List<int> productIdsFromCartItems = cart.Items.Select(x => x.ProductId).ToList();
-                
+
                 List<Inventory> inventoryList = await _inventoryService.GetInventoryDictionaryByProductIds(productIdsFromCartItems);
-                Dictionary<int, int> inventoryDic = inventoryList.ToDictionary(x => x.ProductId, x => x.Quantity - x.ReservedQuantity); 
-                
+                Dictionary<int, int> inventoryDic = inventoryList.ToDictionary(x => x.ProductId, x => x.Quantity - x.ReservedQuantity);
+
                 _cartService.MarkCartItemAvailability(cart.Items, inventoryDic, userId, _reservationMinutes);
 
                 //if any Items are unavailable return false
@@ -158,18 +186,15 @@ namespace OrderServiceGrpc.Services
                     return (false, failedDto); // uncommitted transaction rolls back on dispose
                 }
 
-                await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
-
                 return (true, CartMappingExtensions.ToDto(cart));
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-                _logger.LogError(ex,"Checkout failed for CartId: {cartId} and UserId: {userId}", cartId, userId);
-                
+                _logger.LogError(ex, "Checkout failed for CartId: {cartId} and UserId: {userId}", cartId, userId);
+
                 _context.ChangeTracker.Clear();
 
-                return (false, (CartDto?)null);
+                throw;
             }
         }
     }
