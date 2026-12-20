@@ -40,36 +40,10 @@ namespace OrderServiceGrpc.Repository
         private readonly AppDbContext _appDbContext;
         private readonly string _connectionString;
         private readonly ILogger<OrderRepository> _logger;
-        private readonly UnitOfWorkContext _uowContext;
-
-        public OrderRepository(AppDbContext appDbContext, IOptions<DatabaseConfig> dbConfig, UnitOfWorkContext unitOfWorkContext, IOptions<DatabaseConnection> connectionStrings, ILogger<OrderRepository> logger)
+        public OrderRepository(AppDbContext appDbContext, IOptions<DatabaseConfig> dbConfig,  IOptions<DatabaseConnection> connectionStrings, ILogger<OrderRepository> logger)
         {
-            _connectionString = (dbConfig.Value.Database.ToLower(), dbConfig.Value.Mode.ToLower()) switch
-            {
-                ("home", "local") => connectionStrings.Value.SqlServerHomeConnection,
-                ("home", "docker") => connectionStrings.Value.SqlServerHomeDockerConnection,
-                ("work", "local") => connectionStrings.Value.SqlServerWorkConnection,
-                ("work", "docker") => connectionStrings.Value.SqlServerWorkDockerConnection,
-                _ => ""
-            };
-
             _logger = logger;
-            _uowContext = unitOfWorkContext;
             _appDbContext = appDbContext;
-        }
-
-        private async Task<(IDbConnection Connection, IDbTransaction? Transaction, bool OwnConnection)> GetConnectionAsync()
-        {
-            if (_uowContext.IsUnderUnitOfWork)
-            {
-                if (_appDbContext.Database.GetDbConnection().State != ConnectionState.Open)
-                    await _appDbContext.Database.OpenConnectionAsync();
-                return (_appDbContext.Database.GetDbConnection(), _appDbContext.Database.CurrentTransaction?.GetDbTransaction(), false);
-            }
-
-            SqlConnection connection = new SqlConnection(_connectionString);
-            await connection.OpenAsync();
-            return (connection, null, true);
         }
 
         public async Task<int> AddSingleOrder(OrderModel request, int userId)
@@ -79,7 +53,7 @@ namespace OrderServiceGrpc.Repository
                                    ([OrderDate] ,[OrderCounter] ,[UserId]  ,[Status] ,[NetAmount] ,[CreatedBy] ,[CreatedDate] ,[IsDeleted],[ModifiedDate],[ModifiedBy])
                              VALUES (@OrderDate,  @OrderCounter, @UserId, @Status, @NetAmount, @CreatedBy,  @CreatedDate, @IsDeleted, @ModifiedDate,@ModifiedBy ); select Convert(int,SCOPE_IDENTITY())";
 
-            (IDbConnection? sqlConnection, IDbTransaction? dbTransaction, bool ownConnection) = await GetConnectionAsync();
+            (IDbConnection? sqlConnection, IDbTransaction? dbTransaction, bool ownConnection) = await _appDbContext.GetConnectionAsync();
 
             SqlConnection conn = (SqlConnection)sqlConnection;
             DbTransaction t = (DbTransaction)(dbTransaction ?? await conn.BeginTransactionAsync());
@@ -160,7 +134,7 @@ namespace OrderServiceGrpc.Repository
             //await conn.OpenAsync();
             //await using DbTransaction transaction = await conn.BeginTransactionAsync();
 
-            var (sqlConnection, dbTransaction, ownConnection) = await GetConnectionAsync();
+            (IDbConnection? sqlConnection, IDbTransaction? dbTransaction, bool ownConnection) = await _appDbContext.GetConnectionAsync();
 
             SqlConnection conn = (SqlConnection)sqlConnection;
             DbTransaction transaction = (DbTransaction)(dbTransaction ?? await conn.BeginTransactionAsync());
@@ -221,11 +195,7 @@ namespace OrderServiceGrpc.Repository
                                                         from OrderItems o
                                                         where o.Id = @Id and o.OrderId = @OrderId";
 
-            //await using var conn = new SqlConnection(_connectionString);
-            //await conn.OpenAsync();
-            //await using var transaction = await conn.BeginTransactionAsync();
-
-            var (sqlConnection, dbTransaction, ownConnection) = await GetConnectionAsync();
+            (IDbConnection? sqlConnection, IDbTransaction? dbTransaction, bool ownConnection) = await _appDbContext.GetConnectionAsync();
 
             SqlConnection conn = (SqlConnection)sqlConnection;
             DbTransaction transaction = (DbTransaction)(dbTransaction ?? await conn.BeginTransactionAsync());

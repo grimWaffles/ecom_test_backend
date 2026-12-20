@@ -22,16 +22,13 @@ namespace OrderServiceGrpc.Repository
     {
         private readonly AppDbContext _context;
         private readonly ILogger<InventoryRepository> _logger;
-        private readonly UnitOfWorkContext _uowContext;
 
         public InventoryRepository(
             AppDbContext context,
-            ILogger<InventoryRepository> logger,
-            UnitOfWorkContext uowContext)
+            ILogger<InventoryRepository> logger)
         {
             _context = context;
             _logger = logger;
-            _uowContext = uowContext;
         }
 
         public async Task<List<Inventory>> GetAllAsync(int pageNumber, int pageSize, bool track = false)
@@ -94,10 +91,7 @@ namespace OrderServiceGrpc.Repository
 
                 await _context.Inventory.AddAsync(entity);
 
-                if (!_uowContext.IsUnderUnitOfWork)
-                {
-                    await _context.SaveChangesAsync();
-                }
+                await _context.SaveChangesAsync();
 
                 _logger.LogInformation("Created Inventory with Id: {Id}", entity.Id);
                 return entity;
@@ -133,10 +127,7 @@ namespace OrderServiceGrpc.Repository
                 existing.ModifiedBy = userId;
                 existing.ModifiedDate = DateTime.UtcNow;
 
-                if (!_uowContext.IsUnderUnitOfWork)
-                {
-                    await _context.SaveChangesAsync();
-                }
+                await _context.SaveChangesAsync();
 
                 _logger.LogInformation("Updated Inventory with Id: {Id}", existing.Id);
                 return existing;
@@ -171,10 +162,7 @@ namespace OrderServiceGrpc.Repository
                 existing.ModifiedBy = userId;
                 existing.ModifiedDate = DateTime.UtcNow;
 
-                if (!_uowContext.IsUnderUnitOfWork)
-                {
-                    await _context.SaveChangesAsync();
-                }
+                await _context.SaveChangesAsync();
 
                 _logger.LogInformation("Deleted Inventory with Id: {Id}", id);
                 return true;

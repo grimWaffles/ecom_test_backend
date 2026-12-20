@@ -22,11 +22,10 @@ namespace OrderServiceGrpc.Services
     public class OrderService : IOrderService
     {
         private readonly IOrderRepository _repo;
-        private readonly IUnitOfWork _uow;
-        public OrderService(IOrderRepository orderRepository, IUnitOfWork unitOfWork)
+        
+        public OrderService(IOrderRepository orderRepository)
         {
             _repo = orderRepository;
-            _uow = unitOfWork;
         }
 
         public async Task<ConsumerResponseModel> CreateOrder(OrderDto dto, int userId)
@@ -35,33 +34,8 @@ namespace OrderServiceGrpc.Services
             {
                 OrderModel model = OrderMapper.DtoToEntity(dto);
 
-                await _uow.BeginTransactionAsync();
-
                 //Insert #1 - Order and OrderItems
-                int insertedOrderId = await _uow.Orders.AddSingleOrder(model, userId);
-
-                //Insert #2 - Outbox entry
-                OrderOutbox outboxEntry = new OrderOutbox()
-                {
-                    AggregateId = insertedOrderId,
-                    AggregateType = "Order",
-                    EventType = "OrderCreated",
-                    Topic = "order-create-success",
-                    PartitionKey = insertedOrderId.ToString(),
-                    Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(model)),
-                    Headers = "{}",
-                    StatusId = 1, // Assuming 1 is the status for 'Pending'
-                    RetryCount = 0,
-                    CreatedAt = DateTime.UtcNow,
-                    ScheduledAt = DateTime.UtcNow
-                };
-
-                await _uow.Outbox.CreateAsync(outboxEntry);
-
-                await _uow.SaveChangesAsync();
-
-                //Commit both inserts together
-                await _uow.CommitAsync();
+                int insertedOrderId = await _repo.AddSingleOrder(model, userId);
 
                 return new ConsumerResponseModel()
                 {
@@ -72,9 +46,6 @@ namespace OrderServiceGrpc.Services
             }
             catch (Exception ex)
             {
-                //Rollback both inserts together
-                await _uow.RollbackAsync();
-
                 return new ConsumerResponseModel
                 {
                     Status = false,
@@ -122,30 +93,7 @@ namespace OrderServiceGrpc.Services
                         }
                     }
 
-                    await _uow.BeginTransactionAsync();
                     await _repo.UpdateOrder(requestModel, addList, deleteList, updateList, userId);
-
-                    //Insert #2 - Outbox entry
-                    OrderOutbox outboxEntry = new OrderOutbox()
-                    {
-                        AggregateId = dto.Id,
-                        AggregateType = "Order",
-                        EventType = "OrderUpdated",
-                        Topic = "order-update-success",
-                        PartitionKey = dto.Id.ToString(),
-                        Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(dbModel)),
-                        Headers = "{}",
-                        StatusId = 1, // Assuming 1 is the status for 'Pending'
-                        RetryCount = 0,
-                        CreatedAt = DateTime.UtcNow,
-                        ScheduledAt = DateTime.UtcNow
-                    };
-
-                    await _uow.Outbox.CreateAsync(outboxEntry);
-
-                    await _uow.SaveChangesAsync();
-
-                    await _uow.CommitAsync();
                 }
                 else
                 {
@@ -164,11 +112,6 @@ namespace OrderServiceGrpc.Services
             }
             catch (Exception e)
             {
-                if (_uow.DbTransaction != null)
-                {
-                    await _uow.RollbackAsync();
-                }
-
                 return new ConsumerResponseModel()
                 {
                     Status = false,
@@ -182,31 +125,7 @@ namespace OrderServiceGrpc.Services
         {
             try
             {
-                await _uow.BeginTransactionAsync();
-
                 bool orderAdded = await _repo.UpdateDeleteStatusForSingleOrder(orderId, userId);
-
-                //Insert #2 - Outbox entry
-                OrderOutbox outboxEntry = new OrderOutbox()
-                {
-                    AggregateId = orderId,
-                    AggregateType = "Order",
-                    EventType = "OrderDeleted",
-                    Topic = "order-delete-success",
-                    PartitionKey = orderId.ToString(),
-                    Payload = System.Text.Json.JsonSerializer.Serialize(new { orderId = orderId, userId = userId }),
-                    Headers = "{}",
-                    StatusId = 1, // Assuming 1 is the status for 'Pending'
-                    RetryCount = 0,
-                    CreatedAt = DateTime.UtcNow,
-                    ScheduledAt = DateTime.UtcNow
-                };
-
-                await _uow.Outbox.CreateAsync(outboxEntry);
-
-                await _uow.SaveChangesAsync();
-
-                await _uow.CommitAsync();
 
                 return new ConsumerResponseModel()
                 {
@@ -216,8 +135,6 @@ namespace OrderServiceGrpc.Services
             }
             catch (Exception e)
             {
-                await _uow.RollbackAsync();
-
                 return new ConsumerResponseModel()
                 {
                     Status = false,

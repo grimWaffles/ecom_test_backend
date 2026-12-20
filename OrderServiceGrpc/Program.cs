@@ -126,12 +126,10 @@ if (connectionString == "")
 builder.Services.AddDbContext<AppDbContext>(options =>
         options.UseSqlServer(connectionString)
     );
+builder.Services.AddScoped<IDBContext, AppDbContext>();
 
 //Dependency Injection
 builder.Services.AddSingleton<IKafkaEventProducer, KafkaEventProducer>();
-
-builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
-builder.Services.AddScoped<UnitOfWorkContext>();
 
 builder.Services.AddScoped<IInventoryRepository, InventoryRepository>();
 builder.Services.AddScoped<IInventoryService, InventoryService>();

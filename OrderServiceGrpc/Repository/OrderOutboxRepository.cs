@@ -20,13 +20,11 @@ namespace OrderServiceGrpc.Repository
     {
         private readonly AppDbContext _context;
         private readonly ILogger<OrderOutboxRepository> _logger;
-        private readonly UnitOfWorkContext _uowContext;
 
-        public OrderOutboxRepository(AppDbContext context, ILogger<OrderOutboxRepository> logger, UnitOfWorkContext unitOfWorkContext)
+        public OrderOutboxRepository(AppDbContext context, ILogger<OrderOutboxRepository> logger)
         {
             _context = context;
             _logger = logger;
-            _uowContext = unitOfWorkContext;
         }
 
         public async Task<IEnumerable<OrderOutbox>> GetRecentRecordsToPublishAfterDateAsync(DateTime date)
@@ -131,10 +129,7 @@ namespace OrderServiceGrpc.Repository
 
                 await _context.OrderOutbox.AddAsync(entity);
 
-                if (!_uowContext.IsUnderUnitOfWork)
-                {
-                    await _context.SaveChangesAsync();
-                }
+                await _context.SaveChangesAsync();
 
                 _logger.LogInformation("Created OrderOutbox with Id: {Id}", entity.Id);
                 return entity;
@@ -159,10 +154,7 @@ namespace OrderServiceGrpc.Repository
             try
             {
                 _context.OrderOutbox.Update(entity);
-                if (!_uowContext.IsUnderUnitOfWork)
-                {
-                    await _context.SaveChangesAsync();
-                }
+                await _context.SaveChangesAsync();
 
                 _logger.LogInformation("Updated OrderOutbox with Id: {Id}", entity.Id);
                 return entity;
@@ -197,10 +189,7 @@ namespace OrderServiceGrpc.Repository
                 }
 
                 _context.OrderOutbox.Remove(record);
-                if (!_uowContext.IsUnderUnitOfWork)
-                {
-                    await _context.SaveChangesAsync();
-                }
+                await _context.SaveChangesAsync();
 
                 _logger.LogInformation("Deleted OrderOutbox with Id: {Id}", id);
                 return true;

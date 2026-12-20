@@ -6,6 +6,7 @@ using OrderServiceGrpc.Helpers.Converters;
 using OrderServiceGrpc.Models.Dtos;
 using OrderServiceGrpc.Models.Entities;
 using OrderServiceGrpc.Protos;
+using StackExchange.Redis;
 using System.Data;
 
 namespace OrderServiceGrpc.Services
@@ -40,6 +41,64 @@ namespace OrderServiceGrpc.Services
             }
 
             // TODO Call create order
+
+            //TODO Call OrderOutbox
+            //For create order
+            //OrderOutbox outboxEntry = new OrderOutbox()
+            //{
+            //    AggregateId = insertedOrderId,
+            //    AggregateType = "Order",
+            //    EventType = "OrderCreated",
+            //    Topic = "order-create-success",
+            //    PartitionKey = insertedOrderId.ToString(),
+            //    Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(model)),
+            //    Headers = "{}",
+            //    StatusId = 1, // Assuming 1 is the status for 'Pending'
+            //    RetryCount = 0,
+            //    CreatedAt = DateTime.UtcNow,
+            //    ScheduledAt = DateTime.UtcNow
+            //};
+
+            //await _uow.Outbox.CreateAsync(outboxEntry);
+
+            //For Update Order
+            //OrderOutbox outboxEntry = new OrderOutbox()
+            //{
+            //    AggregateId = dto.Id,
+            //    AggregateType = "Order",
+            //    EventType = "OrderUpdated",
+            //    Topic = "order-update-success",
+            //    PartitionKey = dto.Id.ToString(),
+            //    Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(dbModel)),
+            //    Headers = "{}",
+            //    StatusId = 1, // Assuming 1 is the status for 'Pending'
+            //    RetryCount = 0,
+            //    CreatedAt = DateTime.UtcNow,
+            //    ScheduledAt = DateTime.UtcNow
+            //};
+
+            //await _uow.Outbox.CreateAsync(outboxEntry);
+
+            //For Delete
+
+            //Insert #2 - Outbox entry
+            //OrderOutbox outboxEntry = new OrderOutbox()
+            //{
+            //    AggregateId = orderId,
+            //    AggregateType = "Order",
+            //    EventType = "OrderDeleted",
+            //    Topic = "order-delete-success",
+            //    PartitionKey = orderId.ToString(),
+            //    Payload = System.Text.Json.JsonSerializer.Serialize(new { orderId = orderId, userId = userId }),
+            //    Headers = "{}",
+            //    StatusId = 1, // Assuming 1 is the status for 'Pending'
+            //    RetryCount = 0,
+            //    CreatedAt = DateTime.UtcNow,
+            //    ScheduledAt = DateTime.UtcNow
+            //};
+
+            //await _uow.Outbox.CreateAsync(outboxEntry);
+
 
             return (status, result);
         }
