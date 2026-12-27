@@ -17,6 +17,7 @@ namespace OrderServiceGrpc.Services
         Task<ConsumerResponseModel> UpdateDeleteStatusForSingleOrder(int orderId, int userId);
         Task<ConsumerResponseModel> GetAllOrders(DateTime startDate, DateTime endDate, int pageSize, int pageNumber, int userId);
         Task<ConsumerResponseModel> GetOrderById(int orderId);
+        Task<OrderModel> GetOrderEntityById(int orderId);
         Task<ConsumerResponseModel> TestOrderProcessorService();
     }
     public class OrderService : IOrderService
@@ -181,6 +182,15 @@ namespace OrderServiceGrpc.Services
                 Message = "Success",
                 Order = OrderMapper.EntityToOrderDto(model)
             };
+        }
+
+        public async Task<OrderModel> GetOrderEntityById(int orderId)
+        {
+            OrderModel model = await _repo.GetOrderById(orderId);
+
+            if (model == null) { return null; }
+
+            return model;
         }
 
         //Helper Functions

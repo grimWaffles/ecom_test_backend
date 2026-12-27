@@ -15,17 +15,21 @@ namespace OrderServiceGrpc.Database
 {
     public interface IDBContext // for repos
     {
+        //Methods
         Task<(IDbConnection? Connection, IDbTransaction? DbTransaction, bool ownConnection)> GetConnectionAsync();
+        Task<bool> HasOngoingTransaction();
+        Task<int> SaveChangesAsync();
+        void ClearTrackers();
     }
 
-    public interface IDbContextTransactionManager // for orchestrators
+    public interface IDbTransactionManager // for orchestrators
     {
         Task BeginTransactionAsync();
         Task CommitTransactionAsync();
         Task RollbackTransactionAsync();
     }
 
-    public class AppDbContext : DbContext, IDBContext, IDbContextTransactionManager
+    public class AppDbContext : DbContext, IDBContext, IDbTransactionManager
     {
         #region EF Core DBsets
         public DbSet<OrderOutbox> OrderOutbox { get; set; }
@@ -42,29 +46,34 @@ namespace OrderServiceGrpc.Database
         private readonly IOptions<DatabaseConnection> _connectionStrings;
         private string _selectedConnectionString { get; set; }
 
-        private IDbConnection? Connection { get; set; }
-        private IDbTransaction? DbTransaction { get; set; }
-
         public AppDbContext(DbContextOptions<AppDbContext> options, IOptions<DatabaseConfig> dbConfig, 
             IOptions<DatabaseConnection> connectionStrings, ILogger<AppDbContext> logger) : base(options) 
         {
             _logger = logger;
             _dbConfig = dbConfig;
             _connectionStrings = connectionStrings;
-            Connection = null; DbTransaction = null;
         }
 
         public async Task<(IDbConnection? Connection, IDbTransaction? DbTransaction, bool ownConnection)> GetConnectionAsync()
         {
-            DbConnection conn = Database.GetDbConnection();
-            if(conn.State == ConnectionState.Closed)
+            try
             {
-                await conn.OpenAsync();
-            }
+                DbConnection conn = Database.GetDbConnection();
 
-            DbTransaction? transaction = Database.CurrentTransaction?.GetDbTransaction();
-            
-            return (conn, transaction, transaction != null? false : true);
+                if (conn.State != ConnectionState.Open)
+                {
+                    await conn.OpenAsync();
+                }
+
+                DbTransaction? transaction = Database.CurrentTransaction?.GetDbTransaction();
+
+                return (conn, transaction, transaction != null ? false : true);
+            }
+            catch(Exception e)
+            {
+                _logger.LogError(e, "Failed to get connection");
+                throw;
+            }
         }
 
         public async Task BeginTransactionAsync()
@@ -77,7 +86,18 @@ namespace OrderServiceGrpc.Database
             }
 
             _logger.LogInformation("Transaction Started!");
-            await Database.BeginTransactionAsync();
+            var x = await Database.BeginTransactionAsync();
+            return;
+        }
+
+        public async Task<int> SaveChangesAsync()
+        {
+            return await base.SaveChangesAsync(); 
+        }
+
+        public void ClearTrackers()
+        {
+            this.ChangeTracker.Clear();
         }
 
         public async Task CommitTransactionAsync()
@@ -91,6 +111,7 @@ namespace OrderServiceGrpc.Database
 
             try
             {
+                await trx.CommitAsync();
                 _logger.LogInformation("Comitted transaction");
             }
             catch(Exception e)
@@ -125,19 +146,9 @@ namespace OrderServiceGrpc.Database
             }
         }
 
-
-        private string GetDbConnectionString()
+        public Task<bool> HasOngoingTransaction()
         {
-            _selectedConnectionString = (_dbConfig.Value.Database.ToLower(), _dbConfig.Value.Mode.ToLower()) switch
-            {
-                ("home", "local") => _connectionStrings.Value.SqlServerHomeConnection,
-                ("home", "docker") => _connectionStrings.Value.SqlServerHomeDockerConnection,
-                ("work", "local") => _connectionStrings.Value.SqlServerWorkConnection,
-                ("work", "docker") => _connectionStrings.Value.SqlServerWorkDockerConnection,
-                _ => ""
-            };
-
-            return _selectedConnectionString;
+            return Task.FromResult(Database.CurrentTransaction != null);
         }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)

@@ -19,7 +19,8 @@ namespace OrderServiceGrpc.Services
 
     public class CheckoutService : ICheckoutService
     {
-        private readonly AppDbContext _context;
+        private readonly IDBContext _context;
+        private readonly IDbTransactionManager _trxMngr;
         private readonly ILogger<CheckoutService> _logger;
         private readonly ICartService _cartService;
         private readonly IInventoryService _inventoryService;
@@ -28,9 +29,9 @@ namespace OrderServiceGrpc.Services
         private readonly IConfiguration _config;
         private readonly int _reservationMinutes = 10;
 
-        public CheckoutService(ILogger<CheckoutService> logger, AppDbContext dbContext, IConfiguration config, ICartService cartService, IInventoryService inventoryService, IOrderService orderService, IOrderOutboxService orderOutboxService)
+        public CheckoutService(ILogger<CheckoutService> logger, IDBContext dbContext, IDbTransactionManager trxMngr, IConfiguration config, ICartService cartService, IInventoryService inventoryService, IOrderService orderService, IOrderOutboxService orderOutboxService)
         {
-            _logger = logger; _context = dbContext; _config = config; _cartService = cartService; _inventoryService = inventoryService; _orderService = orderService; _orderOutboxService = orderOutboxService;
+            _logger = logger; _context = dbContext; _trxMngr = trxMngr; _config = config; _cartService = cartService; _inventoryService = inventoryService; _orderService = orderService; _orderOutboxService = orderOutboxService;
             _reservationMinutes = config.GetSection("InventoryLockInMinutes") != null ? Convert.ToInt32(config.GetSection("InventoryLockInMinutes").Value) : _reservationMinutes;
         }
 
@@ -38,12 +39,13 @@ namespace OrderServiceGrpc.Services
         {
             try
             {
-                await _context.BeginTransactionAsync();
+                await _trxMngr.BeginTransactionAsync();
 
                 (bool status, CartDto? result) = await ProcessUserCart(cartId, userId);
 
                 if (!status)
                 {
+                    await _trxMngr.RollbackTransactionAsync();
                     return (status, result);
                 }
 
@@ -53,7 +55,7 @@ namespace OrderServiceGrpc.Services
 
                 int insertedOrderId = responseModel.InsertedOrderId;
 
-                ConsumerResponseModel resModel = await _orderService.GetOrderById(insertedOrderId);
+                OrderModel resModel = await _orderService.GetOrderEntityById(insertedOrderId);
 
                 OrderOutbox outboxEntry = new OrderOutbox()
                 {
@@ -62,7 +64,7 @@ namespace OrderServiceGrpc.Services
                     EventType = "OrderCreated",
                     Topic = "order-create-success",
                     PartitionKey = insertedOrderId.ToString(),
-                    Payload = System.Text.Json.JsonSerializer.Serialize(OrderMapper.EntityToMessage(OrderMapper.DtoToEntity(resModel.Order))),
+                    Payload = System.Text.Json.JsonSerializer.Serialize(resModel),
                     Headers = "{}",
                     StatusId = 1, // Assuming 1 is the status for 'Pending'
                     RetryCount = 0,
@@ -73,18 +75,95 @@ namespace OrderServiceGrpc.Services
                 await _orderOutboxService.CreateAsync(outboxEntry);
 
                 await _context.SaveChangesAsync();
-                await _context.CommitTransactionAsync();
+                await _trxMngr.CommitTransactionAsync();
 
                 return (status, result);
             }
             catch (Exception e)
             {
                 _logger.LogError(e, "Failed to checkout cart");
-                await _context.RollbackTransactionAsync();
+                await _trxMngr.RollbackTransactionAsync();
 
                 return (false, null);
             }
         }
+
+        private async Task<(bool, CartDto?)> ProcessUserCart(int cartId, int userId)
+        {
+            try
+            {
+                //Mark the cart as checked-out to avoid double taps
+                if (!await _cartService.UpdateCartStatusBeforeCheckout(cartId, userId))
+                {
+                    _logger.LogWarning("Checkout failed: cart not found, not active, or already processing. CartId: {cartId}, UserId: {userId}", cartId, userId);
+                    return (false, null);
+                }
+
+                // 2. Load after the claim, so the contents are what you actually reserve
+                _context.ClearTrackers();
+
+                var cart = await _cartService.GetCartByCartIdAndUserId(cartId, userId, true, CartStatusIds.CheckedOut);
+
+                if (cart == null || cart.Items.Count == 0)
+                    return (false, null); // uncommitted, so the claim rolls back
+
+
+                //Get Inventory dictionary for the items in cart
+                List<int> productIdsFromCartItems = cart.Items.Select(x => x.ProductId).ToList();
+
+                List<Inventory> inventoryList = await _inventoryService.GetInventoryDictionaryByProductIds(productIdsFromCartItems);
+                Dictionary<int, int> inventoryDic = inventoryList.ToDictionary(x => x.ProductId, x => x.Quantity - x.ReservedQuantity);
+
+                _cartService.MarkCartItemAvailability(cart.Items, inventoryDic, userId, _reservationMinutes);
+
+                //if any Items are unavailable return false
+                if (cart.Items.Any(i => i.StatusId == CartItemStatusIds.Unavailable))
+                {
+                    cart.StatusId = CartStatusIds.Active;
+
+                    var failedDto = CartMappingExtensions.ToDto(cart);
+
+                    // Discard all pending in-memory changes (nothing was saved)
+                    _context.ClearTrackers();
+
+                    return (false, failedDto);
+                }
+
+                //else Reserve the Items in the database
+                Dictionary<int, int> cartItemDic = cart.Items.ToDictionary(i => i.ProductId, i => i.Quantity);
+
+                bool inventoryUpdated = await _inventoryService.ReserveInventoryAsync(cartItemDic, userId);
+
+                if (!inventoryUpdated)
+                {
+                    cart.StatusId = CartStatusIds.Active;
+                    var failedDto = CartMappingExtensions.ToDto(cart);
+                    _context.ClearTrackers();
+                    return (false, failedDto); // uncommitted transaction rolls back on dispose
+                }
+
+                //Soft Delete cart Items and send the dto
+                (bool status, string message, Models.Entities.Cart? deletedCart) = await _cartService.DeleteCartAsync(cart.Id, userId);
+                
+                if (!status)
+                {
+                    return (false, null);
+                }
+
+                CartDto dtoToReturn = CartMappingExtensions.ToDto(cart);
+
+                return (true, dtoToReturn);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Checkout failed for CartId: {cartId} and UserId: {userId}", cartId, userId);
+
+                _context.ClearTrackers();
+
+                throw;
+            }
+        }
+
 
 
         // TODO Call create order
@@ -132,70 +211,5 @@ namespace OrderServiceGrpc.Services
 
         //await _uow.Outbox.CreateAsync(outboxEntry);
 
-        private async Task<(bool, CartDto?)> ProcessUserCart(int cartId, int userId)
-        {
-
-            try
-            {
-                //Mark the cart as checked-out to avoid double taps
-                if (!await _cartService.UpdateCartStatusBeforeCheckout(cartId, userId))
-                {
-                    _logger.LogWarning("Checkout failed: cart not found, not active, or already processing. CartId: {cartId}, UserId: {userId}", cartId, userId);
-                    return (false, null);
-                }
-
-                // 2. Load after the claim, so the contents are what you actually reserve
-                _context.ChangeTracker.Clear();
-
-                var cart = await _cartService.GetCartByCartIdAndUserId(cartId, userId, true, CartStatusIds.CheckedOut);
-
-                if (cart == null || cart.Items.Count == 0)
-                    return (false, null); // uncommitted, so the claim rolls back
-
-                //Get Inventory dictionary for the items in cart
-                List<int> productIdsFromCartItems = cart.Items.Select(x => x.ProductId).ToList();
-
-                List<Inventory> inventoryList = await _inventoryService.GetInventoryDictionaryByProductIds(productIdsFromCartItems);
-                Dictionary<int, int> inventoryDic = inventoryList.ToDictionary(x => x.ProductId, x => x.Quantity - x.ReservedQuantity);
-
-                _cartService.MarkCartItemAvailability(cart.Items, inventoryDic, userId, _reservationMinutes);
-
-                //if any Items are unavailable return false
-                if (cart.Items.Any(i => i.StatusId == CartItemStatusIds.Unavailable))
-                {
-                    cart.StatusId = CartStatusIds.Active;
-
-                    var failedDto = CartMappingExtensions.ToDto(cart);
-
-                    // Discard all pending in-memory changes (nothing was saved)
-                    _context.ChangeTracker.Clear();
-
-                    return (false, failedDto);
-                }
-
-                //else Reserve the Items in the database
-                Dictionary<int, int> cartItemDic = cart.Items.ToDictionary(i => i.ProductId, i => i.Quantity);
-
-                bool inventoryUpdated = await _inventoryService.ReserveInventoryAsync(cartItemDic, userId);
-
-                if (!inventoryUpdated)
-                {
-                    cart.StatusId = CartStatusIds.Active;
-                    var failedDto = CartMappingExtensions.ToDto(cart);
-                    _context.ChangeTracker.Clear();
-                    return (false, failedDto); // uncommitted transaction rolls back on dispose
-                }
-
-                return (true, CartMappingExtensions.ToDto(cart));
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Checkout failed for CartId: {cartId} and UserId: {userId}", cartId, userId);
-
-                _context.ChangeTracker.Clear();
-
-                throw;
-            }
-        }
     }
 }

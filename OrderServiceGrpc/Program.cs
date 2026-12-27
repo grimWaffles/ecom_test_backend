@@ -126,8 +126,8 @@ if (connectionString == "")
 builder.Services.AddDbContext<AppDbContext>(options =>
         options.UseSqlServer(connectionString)
     );
-builder.Services.AddScoped<IDBContext, AppDbContext>();
-
+builder.Services.AddScoped<IDBContext>(sp=> sp.GetRequiredService<AppDbContext>());
+builder.Services.AddScoped<IDbTransactionManager>(sp => sp.GetRequiredService<AppDbContext>());
 //Dependency Injection
 builder.Services.AddSingleton<IKafkaEventProducer, KafkaEventProducer>();
 

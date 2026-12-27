@@ -159,7 +159,7 @@ namespace OrderServiceGrpc.Repository
                 }
 
                 _logger.LogError(e, "UpdateDeleteStatusForSingleOrder: failed for OrderId {OrderId}", request);
-                return false;
+                throw;
             }
             finally
             {
@@ -302,11 +302,11 @@ namespace OrderServiceGrpc.Repository
 
         public async Task<PagedOrderListModel> GetAllOrdersWithPagination(DateTime startDate, DateTime endDate, int pageSize, int pageNumber, int userId)
         {
+            (IDbConnection? sqlConnection, IDbTransaction? dbTransaction, bool ownConnection) = await _appDbContext.GetConnectionAsync();
+            SqlConnection conn = (SqlConnection)sqlConnection;
+
             try
             {
-                await using var conn = new SqlConnection(_connectionString);
-                await conn.OpenAsync();
-
                 // Common parameters
                 var parameters = new DynamicParameters();
 
@@ -357,7 +357,7 @@ namespace OrderServiceGrpc.Repository
                             drop table if exists #OrderIds
                         ";
 
-                var reader = await conn.QueryMultipleAsync(SQL_SERVER_QUERY, parameters);
+                var reader = await conn.QueryMultipleAsync(SQL_SERVER_QUERY, parameters, dbTransaction);
 
                 List<OrderModel> orders = reader.Read<OrderModel>().ToList();
                 List<OrderItemModel> itemList = reader.Read<OrderItemModel>().ToList();
@@ -382,7 +382,14 @@ namespace OrderServiceGrpc.Repository
             catch (Exception e)
             {
                 _logger.LogError(e, "GetAllOrdersWithPagination: failed between {StartDate} and {EndDate}", startDate, endDate);
-                return null;
+                throw;
+            }
+            finally
+            {
+                if (ownConnection)
+                {
+                    await conn.DisposeAsync();
+                }
             }
         }
 
@@ -391,10 +398,11 @@ namespace OrderServiceGrpc.Repository
             const string fetchOrderSql = @"select * from Orders where Id = @OrderId and IsDeleted = 0;
                                             select * from OrderItems where OrderId = @OrderId and IsDeleted = 0;";
 
+            (IDbConnection? sqlConnection, IDbTransaction? dbTransaction, bool ownConnection) = await _appDbContext.GetConnectionAsync();
+            SqlConnection conn = (SqlConnection)sqlConnection;
+
             try
             {
-                await using var conn = new SqlConnection(_connectionString);
-
                 if (conn.State == ConnectionState.Closed)
                 {
                     await conn.OpenAsync();
@@ -403,7 +411,7 @@ namespace OrderServiceGrpc.Repository
                 DynamicParameters parameters = new DynamicParameters();
                 parameters.Add("@OrderId", orderId);
 
-                GridReader reader = await conn.QueryMultipleAsync(fetchOrderSql, parameters);
+                GridReader reader = await conn.QueryMultipleAsync(fetchOrderSql, parameters, dbTransaction);
 
                 OrderModel model = reader.Read<OrderModel>().FirstOrDefault();
 
@@ -422,12 +430,19 @@ namespace OrderServiceGrpc.Repository
             catch (SqlException se)
             {
                 _logger.LogError(se, "GetOrderById: SQL failure for OrderId {OrderId}", orderId);
-                return null;
+                throw;
             }
             catch (Exception e)
             {
                 _logger.LogError(e, "GetOrderById: failure for OrderId {OrderId}", orderId);
-                return null;
+                throw;
+            }
+            finally
+            {
+                if (ownConnection)
+                {
+                    await conn.DisposeAsync();
+                }
             }
         }
 
@@ -435,12 +450,13 @@ namespace OrderServiceGrpc.Repository
         {
             string sql = @"select * from OrderItems where OrderId = @OrderId and IsDeleted = 0";
 
+            (IDbConnection? sqlConnection, IDbTransaction? dbTransaction, bool ownConnection) = await _appDbContext.GetConnectionAsync();
+            SqlConnection conn = (SqlConnection)sqlConnection;
+
             DynamicParameters dynamicParameters = new DynamicParameters();
             dynamicParameters.Add("@OrderId", orderId);
             try
             {
-                await using var conn = new SqlConnection(_connectionString);
-                await conn.OpenAsync();
 
                 var items = (await conn.QueryAsync<OrderItemModel>(sql, dynamicParameters)).ToList();
 
@@ -451,18 +467,25 @@ namespace OrderServiceGrpc.Repository
             catch (Exception e)
             {
                 _logger.LogError(e, "GetOrderItemsForOrder: failed for OrderId {OrderId}", orderId);
-                return null;
+                throw;
+            }
+            finally
+            {
+                if (ownConnection)
+                {
+                    await conn.DisposeAsync();
+                }
             }
         }
 
         public async Task<int> GetOrderCount()
         {
             string sql = @"select Count(*) from Orders";
+            (IDbConnection? sqlConnection, IDbTransaction? dbTransaction, bool ownConnection) = await _appDbContext.GetConnectionAsync();
+            SqlConnection conn = (SqlConnection)sqlConnection;
+
             try
             {
-                await using var conn = new SqlConnection(_connectionString);
-                await conn.OpenAsync();
-
                 int count = await conn.ExecuteScalarAsync<int>(sql);
                 _logger.LogInformation("GetOrderCount: count={Count}", count);
 
@@ -471,7 +494,14 @@ namespace OrderServiceGrpc.Repository
             catch (Exception e)
             {
                 _logger.LogError(e, "GetOrderCount: failed");
-                return 0;
+                throw;
+            }
+            finally
+            {
+                if (ownConnection)
+                {
+                    await conn.DisposeAsync();
+                }
             }
         }
     }

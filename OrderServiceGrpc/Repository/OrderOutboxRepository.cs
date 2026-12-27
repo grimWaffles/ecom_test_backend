@@ -18,12 +18,12 @@ namespace OrderServiceGrpc.Repository
 
     public class OrderOutboxRepository : IOrderOutboxRepository
     {
-        private readonly AppDbContext _context;
+        private readonly AppDbContext _appDbContext;
         private readonly ILogger<OrderOutboxRepository> _logger;
 
         public OrderOutboxRepository(AppDbContext context, ILogger<OrderOutboxRepository> logger)
         {
-            _context = context;
+            _appDbContext = context;
             _logger = logger;
         }
 
@@ -31,7 +31,7 @@ namespace OrderServiceGrpc.Repository
         {
             try
             {
-                IQueryable<OrderOutbox> recordQuery = _context.OrderOutbox
+                IQueryable<OrderOutbox> recordQuery = _appDbContext.OrderOutbox
                     .Where(o => (o.ScheduledAt >= date) && (o.StatusId == 1 || o.StatusId == 4) && o.ProcessedAt == null)
                     .OrderBy(o => o.CreatedAt)
                     .AsQueryable();
@@ -61,7 +61,7 @@ namespace OrderServiceGrpc.Repository
                 pageNumber, pageSize, statusId, aggregateType);
             try
             {
-                IQueryable<OrderOutbox> query = _context.OrderOutbox
+                IQueryable<OrderOutbox> query = _appDbContext.OrderOutbox
                     .Include(o => o.Status)
                     .AsNoTracking()
                     .AsQueryable();
@@ -96,7 +96,7 @@ namespace OrderServiceGrpc.Repository
             _logger.LogInformation("Fetching OrderOutbox with Id: {Id}", id);
             try
             {
-                OrderOutbox? record = await _context.OrderOutbox
+                OrderOutbox? record = await _appDbContext.OrderOutbox
                     .Include(o => o.Status)
                     .AsNoTracking()
                     .FirstOrDefaultAsync(o => o.Id == id);
@@ -127,9 +127,12 @@ namespace OrderServiceGrpc.Repository
                 entity.StatusId = 1;
                 entity.RetryCount = 0;
 
-                await _context.OrderOutbox.AddAsync(entity);
+                await _appDbContext.OrderOutbox.AddAsync(entity);
 
-                await _context.SaveChangesAsync();
+                if (!await _appDbContext.HasOngoingTransaction())
+                {
+                    await _appDbContext.SaveChangesAsync();
+                }
 
                 _logger.LogInformation("Created OrderOutbox with Id: {Id}", entity.Id);
                 return entity;
@@ -153,8 +156,8 @@ namespace OrderServiceGrpc.Repository
             _logger.LogInformation("Updating OrderOutbox with Id: {Id}, StatusId: {StatusId}", entity.Id, entity.StatusId);
             try
             {
-                _context.OrderOutbox.Update(entity);
-                await _context.SaveChangesAsync();
+                _appDbContext.OrderOutbox.Update(entity);
+                await _appDbContext.SaveChangesAsync();
 
                 _logger.LogInformation("Updated OrderOutbox with Id: {Id}", entity.Id);
                 return entity;
@@ -181,15 +184,15 @@ namespace OrderServiceGrpc.Repository
             _logger.LogInformation("Deleting OrderOutbox with Id: {Id}", id);
             try
             {
-                OrderOutbox? record = await _context.OrderOutbox.FindAsync(id);
+                OrderOutbox? record = await _appDbContext.OrderOutbox.FindAsync(id);
                 if (record is null)
                 {
                     _logger.LogWarning("DeleteById — OrderOutbox with Id: {Id} not found", id);
                     return false;
                 }
 
-                _context.OrderOutbox.Remove(record);
-                await _context.SaveChangesAsync();
+                _appDbContext.OrderOutbox.Remove(record);
+                await _appDbContext.SaveChangesAsync();
 
                 _logger.LogInformation("Deleted OrderOutbox with Id: {Id}", id);
                 return true;
@@ -211,7 +214,7 @@ namespace OrderServiceGrpc.Repository
             _logger.LogInformation("Deleting OrderOutbox records with CreatedAt between {From} and {To}", from, to);
             try
             {
-                int deleted = await _context.OrderOutbox
+                int deleted = await _appDbContext.OrderOutbox
                     .Where(o => o.CreatedAt >= from && o.CreatedAt <= to)
                     .ExecuteDeleteAsync();
 

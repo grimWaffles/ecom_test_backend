@@ -22,6 +22,7 @@ namespace OrderServiceGrpc.Services
         void MarkItemsReservationExpired(IEnumerable<CartItem> items, DateTime now, int systemUserId);
         Task ReactivateCheckedOutCarts(IEnumerable<int> cartIds, DateTime now, int systemUserId, CancellationToken ct);
         Dictionary<int, int> SumQuantitiesByProduct(IEnumerable<CartItem> items);
+        Task<(bool, string, Cart?)> DeleteCartAsync(int cartId, int userId, int cartStatus = CartStatusIds.CheckedOut);
     }
 
     public class CartService : ICartService
@@ -257,7 +258,7 @@ namespace OrderServiceGrpc.Services
             {
                 (0, > 0) => await InsertCartAsync(cart, userId),
                 ( > 0, > 0) => await UpdateCartAsync(cart, userId),
-                ( > 0, 0) => await DeleteCartAsync(cart, userId),
+                ( > 0, 0) => await DeleteCartAsync(cart.Id, userId, CartStatusIds.Active),
                 (_, _) => (false, "Failed to perform action", null)
             };
 
@@ -401,16 +402,16 @@ namespace OrderServiceGrpc.Services
             }
         }
 
-        private async Task<(bool, string, Cart?)> DeleteCartAsync(Cart cart, int userId)
+        public async Task<(bool, string, Cart?)> DeleteCartAsync(int cartId, int userId, int cartStatus = CartStatusIds.CheckedOut)
         {
             try
             {
                 // FIX: FirstAsync throws instead of returning null — use FirstOrDefaultAsync so the null check below is reachable
-                Cart cartFromDb = await _context.Carts.Where(c => c.Id == cart.Id).Include(c => c.Items).FirstOrDefaultAsync();
+                Cart cartFromDb = await _context.Carts.Where(c => c.Id == cartId).Include(c => c.Items).FirstOrDefaultAsync();
 
                 if (cartFromDb == null)
                 {
-                    _logger.LogWarning("DeleteCartAsync failed: cart not found. CartId: {cartId}, UserId: {userId}", cart.Id, userId);
+                    _logger.LogWarning("DeleteCartAsync failed: cart not found. CartId: {cartId}, UserId: {userId}", cartId, userId);
                     return (false, "Cart not found", null);
                 }
 
@@ -419,18 +420,19 @@ namespace OrderServiceGrpc.Services
                     item.UpdatedAt = DateTime.UtcNow; item.UpdatedBy = userId; item.IsDeleted = true; item.StatusId = CartItemStatusIds.Removed;
                 }
 
-                cartFromDb.UpdatedAt = DateTime.UtcNow; cartFromDb.UpdatedBy = userId; cartFromDb.IsDeleted = true; cartFromDb.StatusId = CartStatusIds.Active;
+                cartFromDb.UpdatedAt = DateTime.UtcNow; cartFromDb.UpdatedBy = userId; cartFromDb.IsDeleted = true; cartFromDb.StatusId = cartStatus;
 
-                // FIX: this is the big one — SaveChangesAsync was never called, and the method unconditionally
-                // returned (false, "Failed to delete cart", null) even when everything succeeded
-                await _context.SaveChangesAsync();
+                if(! await _context.HasOngoingTransaction())
+                {
+                    await _context.SaveChangesAsync();
+                }
 
                 return (true, "Cart deleted successfully", cartFromDb);
             }
             catch (Exception e)
             {
                 // FIX: use LogError (not LogWarning) for an actual exception, and include full context
-                _logger.LogError(e, "Failed to delete cart. CartId: {cartId}, UserId: {userId}", cart.Id, userId);
+                _logger.LogError(e, "Failed to delete cart. CartId: {cartId}, UserId: {userId}", cartId, userId);
                 return (false, "Failed to delete cart", null);
             }
         }
